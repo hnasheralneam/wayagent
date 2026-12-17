@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="600" viewBox="0 0 800 600">
+  <rect width="800" height="600" fill="#0f172a"/>
+  <rect x="0" y="0" width="800" height="100" fill="#06b6d4"/>
+  <text x="400" y="70" text-anchor="middle" font-size="48" fill="#f1f5f9" font-family="Arial, Helvetica, sans-serif">WAYAGENT SUMMIT 2026</text>
+  <text x="400" y="110" text-anchor="middle" font-size="28" fill="#e2e8f0" font-family="Arial, Helvetica, sans-serif">Headless AI-Native Wayland Desktops</text>
+  <rect x="80" y="200" width="180" height="60" rx="10" fill="#06b6d4"/>
+  <text x="170" y="235" text-anchor="middle" font-size="20" fill="#ffffff">0% Idle CPU</text>
+  <rect x="340" y="200" width="180" height="60" rx="10" fill="#06b6d4"/>
+  <text x="430" y="235" text-anchor="middle" font-size="20" fill="#ffffff">AT-SPI2 Semantic</text>
+  <rect x="600" y="200" width="180" height="60" rx="10" fill="#06b6d4"/>
+  <text x="690" y="235" text-anchor="middle" font-size="20" fill="#ffffff">Privacy Curtain</text>
+</svg>

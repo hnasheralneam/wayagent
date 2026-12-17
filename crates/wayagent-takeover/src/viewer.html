@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>WayAgent Human Takeover</title>
+  <style>
+    body { margin: 0; background: #111318; color: #eef2f7; font-family: system-ui, sans-serif; display: flex; flex-direction: column; height: 100vh; }
+    header { display: flex; align-items: center; justify-content: space-between; padding: 10px 16px; background: #1b202a; border-bottom: 1px solid #2d3545; }
+    .badge { background: #b45309; color: #fff; padding: 3px 8px; border-radius: 4px; font-size: 12px; font-weight: 600; margin-right: 10px; }
+    #release-btn { background: #16a34a; color: #fff; border: none; border-radius: 6px; padding: 8px 16px; font-size: 14px; font-weight: 600; cursor: pointer; }
+    #release-btn:hover { background: #15803d; }
+    main { flex: 1; display: flex; align-items: center; justify-content: center; overflow: auto; padding: 12px; }
+    canvas { border: 1px solid #334155; background: #000; max-width: 100%; max-height: 100%; cursor: crosshair; }
+  </style>
+</head>
+<body>
+  <header>
+    <div><span class="badge">PRIVACY CURTAIN ACTIVE</span><span id="reason"></span></div>
+    <button id="release-btn">Release Control to Agent</button>
+  </header>
+  <main>
+    <canvas id="screen" width="1280" height="720" tabindex="0"></canvas>
+  </main>
+  <script>
+    const params = new URLSearchParams(window.location.search);
+    const token = params.get("token") || "";
+    const reason = params.get("reason") || "Human intervention requested";
+    document.getElementById("reason").textContent = reason;
+
+    const canvas = document.getElementById("screen");
+    const ctx = canvas.getContext("2d");
+    const proto = location.protocol === "https:" ? "wss:" : "ws:";
+    const ws = new WebSocket(`${proto}//${location.host}/ws?token=${encodeURIComponent(token)}`);
+
+    ws.onmessage = (ev) => {
+      const msg = JSON.parse(ev.data);
+      if (msg.type === "tile") {
+        const img = new Image();
+        img.onload = () => {
+          if (msg.x === 0 && msg.y === 0 && (canvas.width !== msg.width || canvas.height !== msg.height)) {
+            canvas.width = msg.width;
+            canvas.height = msg.height;
+          }
+          ctx.drawImage(img, msg.x, msg.y);
+        };
+        img.src = `data:image/${msg.format};base64,${msg.data_b64}`;
+      }
+    };
+
+    canvas.addEventListener("mousedown", (e) => {
+      const rect = canvas.getBoundingClientRect();
+      const x = Math.round((e.clientX - rect.left) * (canvas.width / rect.width));
+      const y = Math.round((e.clientY - rect.top) * (canvas.height / rect.height));
+      const btn = e.button === 2 ? "right" : e.button === 1 ? "middle" : "left";
+      ws.send(JSON.stringify({ type: "click", x, y, button: btn }));
+      canvas.focus();
+    });
+
+    canvas.addEventListener("keydown", (e) => {
+      e.preventDefault();
+      if (e.key.length === 1 && !e.ctrlKey && !e.altKey && !e.metaKey) {
+        ws.send(JSON.stringify({ type: "text", text: e.key }));
+      } else {
+        const mods = [];
+        if (e.ctrlKey) mods.push("ctrl");
+        if (e.altKey) mods.push("alt");
+        if (e.shiftKey) mods.push("shift");
+        if (e.metaKey) mods.push("super");
+        ws.send(JSON.stringify({ type: "key", keysym: e.key === "Enter" ? "Return" : e.key, modifiers: mods }));
+      }
+    });
+
+    document.getElementById("release-btn").addEventListener("click", () => {
+      ws.send(JSON.stringify({ type: "release" }));
+      ws.close();
+      document.getElementById("reason").textContent = "Control released back to agent. You may close this tab.";
+    });
+  </script>
+</body>
+</html>

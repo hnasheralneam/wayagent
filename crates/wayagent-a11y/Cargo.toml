@@ -1,0 +1,15 @@
+[package]
+name = "wayagent-a11y"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+atspi.workspace = true
+blake3.workspace = true
+futures-lite.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+wayagent-proto.workspace = true
+zbus.workspace = true

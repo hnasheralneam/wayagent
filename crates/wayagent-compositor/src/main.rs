@@ -1,0 +1,229 @@
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use anyhow::{Context, Result};
+use calloop::EventLoop;
+use clap::Parser;
+use smithay::reexports::wayland_server::{Display, ListeningSocket};
+use tokio::sync::broadcast;
+use tracing::info;
+use wayagent_compositor::ipc::{run_ipc_server, IpcContext};
+use wayagent_compositor::{CompositorCommand, CompositorConfig, WayAgentState};
+use wayagent_launcher::{IsolatedSession, SessionOptions};
+use wayagent_proto::ServerEvent;
+
+#[derive(Debug, Parser)]
+#[command(name = "wayagentd", about = "Headless AI-native Wayland compositor")]
+struct Args {
+    #[arg(long, default_value = "wayagent-0")]
+    wayland_display: String,
+
+    #[arg(long)]
+    runtime_dir: Option<PathBuf>,
+
+    #[arg(long)]
+    profile_dir: Option<PathBuf>,
+
+    #[arg(long)]
+    enable_xwayland: bool,
+
+    /// Skip spawning private dbus-daemon/at-spi if already launched by wayagent-launcher.
+    #[arg(long)]
+    no_bootstrap: bool,
+}
+
+fn main() -> Result<()> {
+    tracing_subscriber::fmt()
+        .with_writer(std::io::stderr)
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
+        )
+        .init();
+
+    let args = Args::parse();
+
+    // Dedicated tokio worker pool (never run D-Bus / IPC / encoding on calloop)
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .thread_name("wayagent-tokio")
+        .build()?;
+
+    let mut owned_session: Option<IsolatedSession> = None;
+    let (runtime_dir, session_env) = if args.no_bootstrap {
+        let dir = args
+            .runtime_dir
+            .or_else(|| std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from))
+            .context("XDG_RUNTIME_DIR or --runtime-dir required with --no-bootstrap")?;
+        let mut env = BTreeMap::new();
+        for key in [
+            "XDG_RUNTIME_DIR",
+            "XDG_CONFIG_HOME",
+            "XDG_DATA_HOME",
+            "DBUS_SESSION_BUS_ADDRESS",
+            "AT_SPI_BUS_ADDRESS",
+            "GTK_MODULES",
+            "GTK_A11Y",
+            "GTK_USE_PORTAL",
+            "QT_ACCESSIBILITY",
+            "ACCESSIBILITY_ENABLED",
+            "NO_AT_BRIDGE",
+            "GSETTINGS_BACKEND",
+            "GDK_BACKEND",
+        ] {
+            if let Ok(v) = std::env::var(key) {
+                env.insert(key.to_string(), v);
+            }
+        }
+        env.insert("WAYLAND_DISPLAY".into(), args.wayland_display.clone());
+        (dir, env)
+    } else {
+        let session = rt.block_on(IsolatedSession::start(SessionOptions {
+            runtime_dir: args.runtime_dir.clone(),
+            profile_dir: args.profile_dir.clone(),
+            wayland_display: args.wayland_display.clone(),
+            enable_xwayland: args.enable_xwayland,
+            start_atspi: true,
+        }))?;
+        let dir = session.env_config.xdg_runtime_dir.clone();
+        let env = session.env_map();
+        owned_session = Some(session);
+        (dir, env)
+    };
+
+    std::env::set_var("XDG_RUNTIME_DIR", &runtime_dir);
+    let socket_path = runtime_dir.join("wayagent.sock");
+
+    let mut event_loop: EventLoop<WayAgentState> = EventLoop::try_new()?;
+    let loop_handle = event_loop.handle();
+
+    let display: Display<WayAgentState> = Display::new()?;
+    let display_handle = display.handle();
+
+    // Bind Wayland listening socket inside isolated XDG_RUNTIME_DIR
+    let wl_socket_path = runtime_dir.join(&args.wayland_display);
+    if wl_socket_path.exists() {
+        let _ = std::fs::remove_file(&wl_socket_path);
+    }
+    let listening_socket = ListeningSocket::bind_absolute(wl_socket_path.clone())
+        .with_context(|| format!("bind Wayland socket {}", wl_socket_path.display()))?;
+    info!(
+        wayland_socket = %wl_socket_path.display(),
+        ipc_socket = %socket_path.display(),
+        "wayagentd Wayland compositor started"
+    );
+
+    let (event_tx, _event_rx) = broadcast::channel::<ServerEvent>(256);
+    let (cmd_tx, cmd_rx) = calloop::channel::channel::<CompositorCommand>();
+
+    let cfg = CompositorConfig {
+        runtime_dir: runtime_dir.clone(),
+        wayland_display: args.wayland_display.clone(),
+        socket_path: socket_path.clone(),
+        enable_xwayland: args.enable_xwayland,
+        session_env: session_env.clone(),
+    };
+
+    let mut state = WayAgentState::new(display_handle.clone(), loop_handle.clone(), cfg, event_tx.clone())?;
+
+    // Register Wayland display source on calloop
+    loop_handle.insert_source(
+        calloop::generic::Generic::new(display, calloop::Interest::READ, calloop::Mode::Level),
+        |_, display, state| {
+            // SAFETY: display is not dropped while registered
+            unsafe {
+                let _ = display.get_mut().dispatch_clients(state);
+            }
+            Ok(calloop::PostAction::Continue)
+        },
+    )?;
+
+    // Register ListeningSocket for new Wayland clients
+    loop_handle.insert_source(
+        calloop::generic::Generic::new(
+            listening_socket,
+            calloop::Interest::READ,
+            calloop::Mode::Level,
+        ),
+        |_, socket, state| {
+            while let Ok(Some(stream)) = socket.accept() {
+                if let Err(e) = state
+                    .display_handle
+                    .insert_client(stream, Arc::new(wayagent_compositor::state::ClientState::default()))
+                {
+                    tracing::warn!(error = %e, "failed to insert Wayland client");
+                }
+            }
+            Ok(calloop::PostAction::Continue)
+        },
+    )?;
+
+    // Register tokio -> calloop command channel
+    loop_handle
+        .insert_source(cmd_rx, |event, _, state| {
+            if let calloop::channel::Event::Msg(cmd) = event {
+                state.handle_command(cmd);
+            }
+        })
+        .map_err(|e| anyhow::anyhow!("insert cmd_rx: {e}"))?;
+
+    // Spawn tokio IPC server + AT-SPI2 bridge + headless D-Bus portal on worker pool
+    let dbus_addr = session_env.get("DBUS_SESSION_BUS_ADDRESS").cloned();
+    let atspi_addr = session_env.get("AT_SPI_BUS_ADDRESS").cloned();
+
+    let portal = if let Some(ref addr) = dbus_addr {
+        match rt.block_on(wayagent_portal::PortalManager::start(addr, event_tx.clone())) {
+            Ok(p) => Some(p),
+            Err(e) => {
+                tracing::warn!(error = %e, "failed to start wayagent-portal");
+                None
+            }
+        }
+    } else {
+        None
+    };
+
+    let a11y = if let Some(ref addr) = atspi_addr {
+        match rt.block_on(wayagent_a11y::A11yBridge::connect(addr)) {
+            Ok(a) => Some(a),
+            Err(e) => {
+                tracing::warn!(error = %e, "failed to connect wayagent-a11y");
+                None
+            }
+        }
+    } else {
+        None
+    };
+
+    let ipc_ctx = Arc::new(IpcContext {
+        socket_path: socket_path.clone(),
+        cmd_tx,
+        event_tx,
+        session_env,
+        a11y,
+        portal,
+        takeover: tokio::sync::Mutex::new(None),
+    });
+    rt.spawn(async move {
+        if let Err(e) = run_ipc_server(ipc_ctx).await {
+            tracing::error!(error = %e, "IPC server terminated");
+        }
+    });
+
+    // Main calloop event loop (blocks cleanly with 0% CPU when idle!)
+    let loop_signal = event_loop.get_signal();
+    rt.spawn(async move {
+        let _ = tokio::signal::ctrl_c().await;
+        loop_signal.stop();
+    });
+
+    event_loop.run(None, &mut state, |state| {
+        let _ = state.display_handle.flush_clients();
+    })?;
+
+    if let Some(mut s) = owned_session {
+        s.shutdown();
+    }
+    Ok(())
+}

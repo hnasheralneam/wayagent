@@ -1,0 +1,182 @@
+[
+  {
+    "model": "opencode/nemotron-3.5-lightning-free",
+    "task_id": "t1_semantic_click",
+    "difficulty": "1 - Simple",
+    "passed": false,
+    "elapsed_s": 100.01,
+    "tool_calls": 0,
+    "detail": "TIMEOUT (100s); output file not created"
+  },
+  {
+    "model": "opencode/nemotron-3.5-lightning-free",
+    "task_id": "t2_edit_and_save",
+    "difficulty": "2 - Easy-Medium",
+    "passed": false,
+    "elapsed_s": 100.01,
+    "tool_calls": 0,
+    "detail": "TIMEOUT (100s); output file not created"
+  },
+  {
+    "model": "opencode/nemotron-3.5-lightning-free",
+    "task_id": "t3_multi_step_form",
+    "difficulty": "3 - Medium-Hard",
+    "passed": false,
+    "elapsed_s": 100.01,
+    "tool_calls": 0,
+    "detail": "TIMEOUT (100s); output file not created"
+  },
+  {
+    "model": "opencode/nemotron-3.5-lightning-free",
+    "task_id": "t4_canvas_som_grid",
+    "difficulty": "4 - Hard (Vision Grid)",
+    "passed": false,
+    "elapsed_s": 100.01,
+    "tool_calls": 0,
+    "detail": "TIMEOUT (100s); output file not created"
+  },
+  {
+    "model": "opencode/nemotron-3.5-lightning-free",
+    "task_id": "t5_race_modal_recovery",
+    "difficulty": "5 - Very Difficult",
+    "passed": false,
+    "elapsed_s": 48.24,
+    "tool_calls": 27,
+    "detail": "output file not created"
+  },
+  {
+    "model": "opencode/nemotron-3.5-super-vl-free",
+    "task_id": "t1_semantic_click",
+    "difficulty": "1 - Simple",
+    "passed": false,
+    "elapsed_s": 30.87,
+    "tool_calls": 6,
+    "detail": "output file not created"
+  },
+  {
+    "model": "opencode/nemotron-3.5-super-vl-free",
+    "task_id": "t2_edit_and_save",
+    "difficulty": "2 - Easy-Medium",
+    "passed": false,
+    "elapsed_s": 1.26,
+    "tool_calls": 0,
+    "detail": "output file not created"
+  },
+  {
+    "model": "opencode/nemotron-3.5-super-vl-free",
+    "task_id": "t3_multi_step_form",
+    "difficulty": "3 - Medium-Hard",
+    "passed": false,
+    "elapsed_s": 1.22,
+    "tool_calls": 0,
+    "detail": "output file not created"
+  },
+  {
+    "model": "opencode/nemotron-3.5-super-vl-free",
+    "task_id": "t4_canvas_som_grid",
+    "difficulty": "4 - Hard (Vision Grid)",
+    "passed": false,
+    "elapsed_s": 100.01,
+    "tool_calls": 0,
+    "detail": "TIMEOUT (100s); output file not created"
+  },
+  {
+    "model": "opencode/nemotron-3.5-super-vl-free",
+    "task_id": "t5_race_modal_recovery",
+    "difficulty": "5 - Very Difficult",
+    "passed": false,
+    "elapsed_s": 4.74,
+    "tool_calls": 1,
+    "detail": "output file not created"
+  },
+  {
+    "model": "opencode/mimo-v2.6-flash-free",
+    "task_id": "t1_semantic_click",
+    "difficulty": "1 - Simple",
+    "passed": true,
+    "elapsed_s": 20.67,
+    "tool_calls": 6,
+    "detail": "got='initial-content'"
+  },
+  {
+    "model": "opencode/mimo-v2.6-flash-free",
+    "task_id": "t2_edit_and_save",
+    "difficulty": "2 - Easy-Medium",
+    "passed": false,
+    "elapsed_s": 7.42,
+    "tool_calls": 2,
+    "detail": "output file not created"
+  },
+  {
+    "model": "opencode/mimo-v2.6-flash-free",
+    "task_id": "t3_multi_step_form",
+    "difficulty": "3 - Medium-Hard",
+    "passed": false,
+    "elapsed_s": 18.47,
+    "tool_calls": 6,
+    "detail": "output file not created"
+  },
+  {
+    "model": "opencode/mimo-v2.6-flash-free",
+    "task_id": "t4_canvas_som_grid",
+    "difficulty": "4 - Hard (Vision Grid)",
+    "passed": false,
+    "elapsed_s": 1.24,
+    "tool_calls": 0,
+    "detail": "output file not created"
+  },
+  {
+    "model": "opencode/mimo-v2.6-flash-free",
+    "task_id": "t5_race_modal_recovery",
+    "difficulty": "5 - Very Difficult",
+    "passed": true,
+    "elapsed_s": 40.19,
+    "tool_calls": 12,
+    "detail": "got='RECOVERED-OK:7492'"
+  },
+  {
+    "model": "opencode/deepseek-v4.1-flash-free",
+    "task_id": "t1_semantic_click",
+    "difficulty": "1 - Simple",
+    "passed": true,
+    "elapsed_s": 10.03,
+    "tool_calls": 7,
+    "detail": "got='initial-content'"
+  },
+  {
+    "model": "opencode/deepseek-v4.1-flash-free",
+    "task_id": "t2_edit_and_save",
+    "difficulty": "2 - Easy-Medium",
+    "passed": false,
+    "elapsed_s": 15.96,
+    "tool_calls": 7,
+    "detail": "output file not created"
+  },
+  {
+    "model": "opencode/deepseek-v4.1-flash-free",
+    "task_id": "t3_multi_step_form",
+    "difficulty": "3 - Medium-Hard",
+    "passed": false,
+    "elapsed_s": 19.4,
+    "tool_calls": 4,
+    "detail": "output file not created"
+  },
+  {
+    "model": "opencode/deepseek-v4.1-flash-free",
+    "task_id": "t4_canvas_som_grid",
+    "difficulty": "4 - Hard (Vision Grid)",
+    "passed": false,
+    "elapsed_s": 1.25,
+    "tool_calls": 0,
+    "detail": "output file not created"
+  },
+  {
+    "model": "opencode/deepseek-v4.1-flash-free",
+    "task_id": "t5_race_modal_recovery",
+    "difficulty": "5 - Very Difficult",
+    "passed": true,
+    "elapsed_s": 59.52,
+    "tool_calls": 11,
+    "detail": "got='RECOVERED-OK:7492'"
+  }
+]

@@ -1,0 +1,65 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/wayagent-proto",
+    "crates/wayagent-launcher",
+    "crates/wayagent-vision",
+    "crates/wayagent-a11y",
+    "crates/wayagent-portal",
+    "crates/wayagent-takeover",
+    "crates/wayagent-compositor",
+    "crates/wayagent-mcp",
+]
+exclude = [
+    "tests/fixtures/gtk4-fixture",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+
+[workspace.dependencies]
+# Internal crates
+wayagent-proto = { path = "crates/wayagent-proto" }
+wayagent-launcher = { path = "crates/wayagent-launcher" }
+wayagent-vision = { path = "crates/wayagent-vision" }
+wayagent-a11y = { path = "crates/wayagent-a11y" }
+wayagent-portal = { path = "crates/wayagent-portal" }
+wayagent-takeover = { path = "crates/wayagent-takeover" }
+
+# Core async & serialization
+tokio = { version = "1.44", features = ["full"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+thiserror = "2.0"
+anyhow = "1.0"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+clap = { version = "4.5", features = ["derive"] }
+base64 = "0.22"
+blake3 = "1.8"
+rand = "0.9"
+uuid = { version = "1.16", features = ["v4"] }
+
+# Linux / Wayland / Smithay (pinned)
+smithay = { version = "=0.7.0", default-features = false }
+calloop = "0.14"
+wayland-server = "0.31"
+xkbcommon = "0.8"
+nix = { version = "0.29", features = ["socket", "fs", "process", "signal", "uio", "mman"] }
+libc = "0.2"
+
+# D-Bus & AT-SPI2
+zbus = { version = "5", default-features = false, features = ["tokio"] }
+atspi = { version = "0.30", default-features = false, features = ["proxies", "connection", "tokio"] }
+futures-lite = "2.6"
+
+# Vision & Takeover HTTP/WS
+image = { version = "0.25", default-features = false, features = ["png", "webp"] }
+tiny-skia = "0.11"
+axum = { version = "0.8", features = ["ws"] }
+tokio-tungstenite = "0.26"
+futures-util = "0.3"
+subtle = "2.6"
+url = "2.5"

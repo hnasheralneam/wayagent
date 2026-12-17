@@ -1,0 +1,51 @@
+[
+  {
+    "condition": "B_direct_svg",
+    "model": "opencode/nemotron-3.5-lightning-free",
+    "svg_saved": true,
+    "svg_bytes": 1021,
+    "png_path": "/Users/hna/dev/agent-desktop/benchmarks/poster_out/poster_direct.png",
+    "elapsed_s": 17.17,
+    "steps": 1,
+    "tool_calls": 0,
+    "input_tokens": 5967,
+    "output_tokens": 461,
+    "reasoning_tokens": 1218,
+    "cache_read_tokens": 0,
+    "total_tokens": 7646
+  },
+  {
+    "condition": "A_wayagent_inkscape",
+    "model": "opencode/nemotron-3.5-lightning-free",
+    "timed_out": false,
+    "svg_modified": false,
+    "svg_bytes": 204,
+    "png_path": "/Users/hna/dev/agent-desktop/benchmarks/poster_out/poster_wayagent.png",
+    "screen_path": null,
+    "elapsed_s": 39.4,
+    "steps": 6,
+    "tool_calls": 5,
+    "input_tokens": 13405,
+    "output_tokens": 815,
+    "reasoning_tokens": 2422,
+    "cache_read_tokens": 33792,
+    "total_tokens": 16642
+  },
+  {
+    "condition": "C_regular_inkscape",
+    "model": "opencode/nemotron-3.5-lightning-free",
+    "timed_out": true,
+    "svg_modified": false,
+    "svg_bytes": 204,
+    "png_path": "/Users/hna/dev/agent-desktop/benchmarks/poster_out/poster_regular.png",
+    "screen_path": "/Users/hna/dev/agent-desktop/benchmarks/poster_out/poster_regular_screen.png",
+    "elapsed_s": 120.01,
+    "steps": 44,
+    "tool_calls": 44,
+    "input_tokens": 48792,
+    "output_tokens": 2071,
+    "reasoning_tokens": 5816,
+    "cache_read_tokens": 407616,
+    "total_tokens": 56679
+  }
+]

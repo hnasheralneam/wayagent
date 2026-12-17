@@ -1,0 +1,137 @@
+# `wayagent`
+
+**A headless, AI-native Wayland compositor written in Rust on Smithay.**
+
+`wayagent` replaces brittle, token-heavy screenshot-and-click loops with an isolated, zero-GPU Linux desktop stack purpose-built for LLM agents:
+
+- **0% Idle CPU**: On-demand 30 Hz → 0 Hz frame pacer with `PixmanRenderer` offscreen virtual outputs (`1280x720`, non-overlapping `4096px` logical stride) and optional headless DRM/GBM `GlesRenderer`.
+- **Semantic-First Perception**: Private `dbus-daemon` + `at-spi-bus-launcher` bridged by `wayagent-a11y` into a token-compact accessibility tree with Blake3 structural hashing and per-revision refs (`r1`, `r2`, ...).
+- **Optimistic Concurrency (`state_rev`)**: Monotonic revision locking aborts stale action batches (`ERR_STALE_STATE`) *before* injecting synthetic input when unexpected modals or popups appear.
+- **Headless D-Bus Portal**: Claims `org.freedesktop.portal.Desktop` directly on the private session bus to intercept `FileChooser` (`OpenFile`/`SaveFile`) and `OpenURI` cleanly — no host `xdg-desktop-portal` or visual file-picker wrestling required.
+- **Credential-Blind Human Takeover**: On-demand `axum` HTTP/WebSocket tile viewer authenticated with a 256-bit one-time bearer token. While active, the privacy curtain detaches the agent seat (`ERR_HUMAN_CONTROL_ACTIVE`), blocks `GetState`/`Snapshot` (`ERR_PRIVACY_CURTAIN`), drops AT-SPI2 events for the locked PID, and wipes the transient clipboard on release.
+- **3-Tier Visual Fallback**: Zero-vision-token semantic tree (Tier 1) → padded dirty-rect PNG/WebP crops over `SCM_RIGHTS` sealed `memfd` (Tier 2) → `tiny-skia` 64 px Set-of-Mark `A1`–`T11` coordinate grid overlay (Tier 3).
+- **Thin 7-Tool MCP Adapter & CLI**: `wayagent-mcp` (`stdio` and Streamable HTTP `/mcp`) and `wayagent ctl` over `$XDG_RUNTIME_DIR/wayagent.sock` (`0600`).
+
+---
+
+## Documentation
+
+- **[Agent Handbook (`docs/AGENT_GUIDE.md`)](docs/AGENT_GUIDE.md)** — **Start here if you are an AI agent** operating a desktop through `wayagent-mcp`. Also summarized in [AGENTS.md](AGENTS.md).
+- **[Architecture & Protocol (`docs/ARCHITECTURE.md`)](docs/ARCHITECTURE.md)** — Threading boundaries (`calloop` vs `tokio`), wire framing, `memfd` `SCM_RIGHTS`, damage tracking, and privacy curtain state machine.
+- **[Benchmarks & Empirical Results (`docs/BENCHMARKS.md`)](docs/BENCHMARKS.md)** — 40-run controlled A/B study (`wayagent` vs. regular Xvfb desktop across 4 models × 5 tasks) and 3-way Inkscape poster experiment.
+
+---
+
+## Workspace Layout
+
+```text
+wayagent/
+├── Cargo.toml                      # Pinned workspace dependencies (Smithay 0.7.0, zbus 5, atspi 0.30, axum 0.8)
+├── Containerfile                   # Rootless Debian Trixie container (Mesa llvmpipe default, optional /dev/dri)
+├── AGENTS.md                       # Quick-reference operational rules for AI agents
+├── docs/
+│   ├── AGENT_GUIDE.md              # Dedicated agent playbook & exact tool/action recipes
+│   ├── ARCHITECTURE.md             # Deep technical architecture & protocol reference
+│   └── BENCHMARKS.md               # A/B benchmark & Inkscape 3-way study results
+├── crates/
+│   ├── wayagent-proto/             # Length-prefixed JSON wire protocol, SCM_RIGHTS memfd, Action/Event enums
+│   ├── wayagent-launcher/          # Isolated session bootstrapper (XDG_RUNTIME_DIR, dbus, at-spi, PDEATHSIG)
+│   ├── wayagent-compositor/        # Smithay 0.7.0 headless compositor (`wayagentd`), damage tracking, seat lock
+│   ├── wayagent-a11y/              # AT-SPI2 crawler, layout pruner, Blake3 differ, semantic actions
+│   ├── wayagent-vision/            # Dirty-rect cropper, PNG/WebP encoder, tiny-skia 64px Set-of-Mark grid
+│   ├── wayagent-portal/            # Private D-Bus org.freedesktop.portal.Desktop (FileChooser, OpenURI)
+│   ├── wayagent-takeover/          # On-demand axum WS tile streamer + embedded HTML5 canvas viewer
+│   └── wayagent-mcp/               # Thin 7-tool MCP server (`wayagent-mcp`) + `wayagent ctl` CLI
+├── tests/
+│   └── fixtures/gtk4-fixture/      # Minimal Rust/GTK4 test app (Entry, Save portal, SIGUSR1 modal, canvas)
+└── benchmarks/                     # 5-tier benchmark app, regular Xvfb baseline MCP, runners & raw JSON results
+```
+
+---
+
+## Quickstart (Linux)
+
+### 1. Install System Dependencies (Ubuntu/Debian)
+
+```bash
+sudo apt-get install -y \
+  build-essential pkg-config \
+  libpixman-1-dev libxkbcommon-dev libwayland-dev libinput-dev \
+  libudev-dev libseat-dev libgbm-dev libdrm-dev libegl-dev \
+  libgtk-4-dev dbus at-spi2-core fonts-dejavu-core
+```
+
+### 2. Build & Run Verification Gates
+
+```bash
+cargo build --workspace
+(cd tests/fixtures/gtk4-fixture && cargo build)
+
+# Run all unit & headless integration tests with zero host display sockets
+env -u DISPLAY -u WAYLAND_DISPLAY cargo test --workspace -- --test-threads=1
+```
+
+### 3. Run the Daemon & CLI
+
+```bash
+# Start headless compositor (bootstraps private dbus-daemon & at-spi-bus-launcher automatically)
+wayagentd --runtime-dir /tmp/wayagent-rt --wayland-display wayagent-0
+
+# Drive via CLI in another shell
+export WAYAGENT_SOCKET=/tmp/wayagent-rt/wayagent.sock
+wayagent ctl launch /path/to/app
+wayagent ctl state --bboxes
+wayagent ctl snapshot w1 --mode grid --out /tmp/w1.png
+```
+
+### 4. Connect an MCP Client (`stdio` or Streamable HTTP)
+
+```json
+{
+  "mcp": {
+    "wayagent": {
+      "type": "local",
+      "command": ["wayagent-mcp", "--transport", "stdio", "--socket", "/tmp/wayagent-rt/wayagent.sock"],
+      "enabled": true
+    }
+  }
+}
+```
+
+Or expose Streamable HTTP on `POST /mcp`:
+
+```bash
+wayagent-mcp --transport http --bind 127.0.0.1:8787 --socket /tmp/wayagent-rt/wayagent.sock
+```
+
+### 5. Rootless Container
+
+```bash
+docker build -f Containerfile -t wayagent:latest .
+
+# Optional GPU/GBM build:
+docker build -f Containerfile --build-arg FEATURES=drm-gbm -t wayagent:gbm .
+
+# Run completely headless (uid=1000, zero host display sockets)
+docker run --rm -it wayagent:latest --runtime-dir /tmp/rt
+```
+
+---
+
+## Headline Benchmark Results
+
+Across **40 controlled runs** (4 models × 5 graduated tasks × 2 backends) comparing `wayagent` against a standard `Xvfb + openbox + scrot + xdotool` vision-only desktop:
+
+| Model | `wayagent` Pass Rate | Regular Desktop Pass Rate | Avg Pass Time (`wayagent` vs Regular) |
+| --- | :---: | :---: | :---: |
+| `deepseek-v4.1-flash-free` | **4 / 5 (80%)** | 3 / 5 (60%) | **23.8 s** vs 45.4 s (**1.9× faster**) |
+| `mimo-v2.6-flash-free` | **4 / 5 (80%)** | 0 / 5 (0%) | **44.3 s** vs — |
+| `nemotron-3.5-super-vl-free` | **1 / 5 (20%)** | 0 / 5 (0%) | 56.9 s vs — |
+| `nemotron-3.5-lightning-free` | **1 / 5 (20%)** | 0 / 5 (0%) | 65.0 s vs — |
+| **Combined** | **10 / 20 (50%)** | **3 / 20 (15%)** | **3.33× higher pass rate** |
+
+See [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for the full token analysis and the 3-way Inkscape poster study.
+
+## License
+
+Dual-licensed under MIT or Apache-2.0.

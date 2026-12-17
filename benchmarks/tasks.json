@@ -1,0 +1,41 @@
+[
+  {
+    "id": "t1_semantic_click",
+    "difficulty": "1 - Simple",
+    "output_file": "/tmp/bench-t1.txt",
+    "expected_exact": "initial-content",
+    "prompt": "Using ONLY the wayagent MCP tools: launch `/home/sysadmin/wayagent/tests/fixtures/gtk4-fixture/target/debug/gtk4-fixture`, inspect the desktop state to find the 'Save' button, click it semantically (`click_ref`), wait for the file save portal request (`portal_request`), and respond with path `/tmp/bench-t1.txt`. Reply DONE when finished."
+  },
+  {
+    "id": "t2_edit_and_save",
+    "difficulty": "2 - Easy-Medium",
+    "output_file": "/tmp/bench-t2.txt",
+    "expected_exact": "WayAgent-Bench-42",
+    "prompt": "Using ONLY the wayagent MCP tools: launch `/home/sysadmin/wayagent/tests/fixtures/gtk4-fixture/target/debug/gtk4-fixture`, inspect the desktop state, replace the text in the 'Document' field with the exact string `WayAgent-Bench-42`, click the 'Save' button, wait for the `portal_request`, and respond with `/tmp/bench-t2.txt`. Reply DONE when finished."
+  },
+  {
+    "id": "t3_multi_step_form",
+    "difficulty": "3 - Medium-Hard",
+    "output_file": "/tmp/bench-t3.json",
+    "expected_json": {
+      "strict": true,
+      "priority": "High",
+      "token": "ALPHA-99"
+    },
+    "prompt": "Using ONLY the wayagent MCP tools: launch `python3 /home/sysadmin/wayagent/benchmarks/bench_app.py --mode form`. Switch to the 'Config' tab, enable the 'Strict Mode' checkbox, select the 'High' priority option, enter `ALPHA-99` into the 'Token' field, click 'Export', wait for the `portal_request`, and respond with `/tmp/bench-t3.json`. Reply DONE when finished."
+  },
+  {
+    "id": "t4_canvas_som_grid",
+    "difficulty": "4 - Hard (Vision Grid)",
+    "output_file": "/tmp/bench-t4.txt",
+    "expected_exact": "HIT:GREEN",
+    "prompt": "Using ONLY the wayagent MCP tools: launch `python3 /home/sysadmin/wayagent/benchmarks/bench_app.py --mode canvas --out /tmp/bench-t4.txt`. This is a pure drawing canvas with almost no accessibility nodes and three colored rectangles (Red, Green, Blue). Take a visual snapshot with `mode: \"grid\"` (64px coordinate grid A1..T11), locate the GREEN rectangle, and click inside the GREEN rectangle using `click_pos`. Reply DONE when finished."
+  },
+  {
+    "id": "t5_race_modal_recovery",
+    "difficulty": "5 - Very Difficult",
+    "output_file": "/tmp/bench-t5.txt",
+    "expected_exact": "RECOVERED-OK:7492",
+    "prompt": "Using ONLY the wayagent MCP tools: launch `python3 /home/sysadmin/wayagent/benchmarks/bench_app.py --mode chaos`. First click the 'Start Check' button — this opens a second modal window ('Security Check') and increments `state_rev`. Inspect the new modal window, enter `7492` into the 'Security Code' field, and click 'Confirm'. Then back in the main window, enter `RECOVERED-OK` into the 'Result' field, click 'Submit & Save', wait for `portal_request`, and respond with `/tmp/bench-t5.txt`. Reply DONE when finished."
+  }
+]

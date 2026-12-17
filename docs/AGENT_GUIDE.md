@@ -1,0 +1,132 @@
+# WayAgent Handbook for AI Agents
+
+This page is written **specifically for LLM agents** interacting with Linux desktop applications via the **`wayagent` MCP server** (`wayagent-mcp`).
+
+`wayagent` is **not** a screenshot-and-click VNC desktop. Every window lives on its own non-overlapping virtual canvas (`1280x720`), exposes a pruned AT-SPI2 semantic tree, enforces optimistic concurrency via `state_rev`, and intercepts OS file dialogs over D-Bus.
+
+---
+
+## 1. The 7 MCP Tools at a Glance
+
+| Tool | Purpose | Vision Tokens |
+| --- | --- | :---: |
+| `desktop_launch(cmd, env?)` | Spawn an application inside the isolated Wayland + D-Bus + AT-SPI2 session. | 0 |
+| `desktop_state(window_id?, include_bboxes?)` | Get current `state_rev`, open windows (`w1`, `w2`, ...), and token-compact AT-SPI2 trees with ref handles (`r1`, `r2`, ...). | 0 |
+| `desktop_act(window_id, expected_rev, actions[], wait_settle_ms?, return_dirty_crop?)` | Execute a multi-step action macro atomically against `expected_rev`. | 0 (unless `return_dirty_crop: true`) |
+| `desktop_wait(condition, timeout_ms)` | Block cleanly until `portal_request`, `settled`, `window_opened`, `tree_changed`, or `human_takeover_completed`. | 0 |
+| `desktop_portal_respond(request_id, paths[] \| cancel)` | Satisfy an intercepted File Open/Save or OpenURI dialog directly without any file-picker UI. | 0 |
+| `desktop_snapshot(window_id, mode)` | Visual fallback (`"dirty"`, `"full"`, or `"grid"` with 64 px `A1`–`T11` Set-of-Mark overlay). Use **only** when the semantic tree is insufficient. | High |
+| `desktop_request_human(window_id, reason, timeout_s)` | Activate the credential-blind privacy curtain and return a one-time takeover URL for MFA/login/CAPTCHA. | 0 |
+
+---
+
+## 2. The Golden Workflow
+
+Follow this exact loop for 95% of desktop tasks:
+
+```text
+1. desktop_launch(["/path/to/app", ...])
+2. desktop_state({ include_bboxes: true })        -> read state_rev, window_id ("w1"), and ref_ids ("r2", "r5")
+3. desktop_act({ window_id: "w1", expected_rev: 2, actions: [...], wait_settle_ms: 200 })
+4. If you clicked Save/Open/Export:
+     desktop_wait({ condition: { condition: "portal_request" }, timeout_ms: 5000 })
+     desktop_portal_respond({ request_id: "...", paths: ["/tmp/output.txt"] })
+5. Verify outcome via desktop_state (or return DONE).
+```
+
+---
+
+## 3. Exact `desktop_act` Action Schemas
+
+Every element in `actions[]` uses `"op"` as its discriminator:
+
+### Click a Semantic Element (Preferred)
+```json
+{ "op": "click_ref", "ref_id": "r5", "button": "left" }
+```
+Executes AT-SPI2 `DoAction` (`click`/`activate`/`press`) directly; falls back to pointer click at the element's bounding-box center automatically if `DoAction` is unsupported.
+
+### Type or Replace Text
+```json
+{ "op": "type_text", "ref_id": "r2", "text": "WayAgent-Bench-42", "replace": true, "submit": false }
+```
+- **Always set `"replace": true`** when replacing pre-filled input text (otherwise compositor fallback appends to existing text).
+- Multi-line, non-ASCII, or `> 16` character strings are automatically pasted cleanly via the Wayland clipboard (`Ctrl+V` / `Ctrl+Shift+V` for terminals).
+
+### Click Coordinates (Canvas / Fallback)
+```json
+{ "op": "click_pos", "x": 864, "y": 400, "button": "left" }
+```
+
+### Drag Pointer (Drawing / Sliders / Selection)
+```json
+{ "op": "drag", "x1": 200, "y1": 200, "x2": 600, "y2": 450, "button": "left" }
+```
+
+### Press Key or Shortcut
+```json
+{ "op": "press_key", "keysym": "s", "modifiers": ["ctrl"] }
+```
+Modifiers: `"ctrl"`, `"alt"`, `"shift"`, `"super"`. Common keysyms: `"Return"`, `"Tab"`, `"Escape"`, `"BackSpace"`, `"space"`.
+
+### Scroll / Short Wait
+```json
+{ "op": "scroll", "x": 400, "y": 300, "dx": 0.0, "dy": 120.0 }
+{ "op": "wait_ms", "ms": 250 }
+```
+*(Note: `wait_ms` is capped at `2000` ms. For longer waits, use `desktop_wait`.)*
+
+---
+
+## 4. Exact `desktop_wait` Conditions
+
+```json
+{ "condition": { "condition": "portal_request" }, "timeout_ms": 5000 }
+{ "condition": { "condition": "settled", "window_id": "w1" }, "timeout_ms": 3000 }
+{ "condition": { "condition": "window_opened", "app_id": "org.wayagent.Fixture" }, "timeout_ms": 5000 }
+{ "condition": { "condition": "tree_changed", "window_id": "w1", "since_rev": 2 }, "timeout_ms": 5000 }
+{ "condition": { "condition": "human_takeover_completed", "session_id": "tk-..." }, "timeout_ms": 300000 }
+```
+
+> **Good to know**: `desktop_wait(portal_request)` immediately returns any already-pending portal request even if the app triggered the file dialog *before* you called `desktop_wait`. You will never miss a file dialog due to turn latency.
+
+---
+
+## 5. Handling Errors & Edge Cases
+
+### `ERR_STALE_STATE`
+- **What happened**: `state_rev` incremented between your last `desktop_state` and `desktop_act` (for example, an unexpected modal popup opened or a window resized). `wayagent` **aborted your batch before delivering any clicks**.
+- **What to do**:
+  1. Call `desktop_state({ include_bboxes: true })`.
+  2. Check `windows[]` — if a modal popup (`w2`, `is_popup: true`) appeared, interact with `window_id: "w2"` using the new `state_rev`.
+  3. After dismissing the modal, call `desktop_state` again to get the updated `state_rev` for `w1`.
+
+### Tabs & Multi-View UIs
+- When switching tabs (e.g., `GtkNotebook`), click the tab ref first, then call `desktop_state` again — newly revealed controls get fresh `ref_id`s and updated `bbox` coordinates.
+
+### Pure Canvas / Zero-Accessibility Apps (`a11y_node_count < 3`)
+- If `desktop_state` returns `< 3` nodes (OpenGL, Vulkan, games, raw `GtkDrawingArea`), call:
+  ```json
+  desktop_snapshot({ "window_id": "w1", "mode": "grid" })
+  ```
+- The returned PNG has a high-contrast **64 px coordinate grid** (`A`–`T` columns, `1`–`11` rows on `1280x720`).
+- Cell center formula for `(col, row)`:
+  - `x = (col_index * 64) + 32` (`A=0, B=1, ..., M=12, ...`)
+  - `y = ((row - 1) * 64) + 32`
+  - Example: cell `N7` → `x = 13 * 64 + 32 = 864`, `y = 6 * 64 + 32 = 416`.
+
+### `ERR_PRIVACY_CURTAIN` / `ERR_HUMAN_CONTROL_ACTIVE`
+- **What happened**: A human takeover session is active on that surface. The agent cannot read pixels, read AT-SPI2 trees, read clipboard, or inject input until the human releases control.
+- **What to do**: Wait on `desktop_wait({ condition: { condition: "human_takeover_completed", session_id } })`. Once released, you receive the new `state_rev` and fresh post-login tree.
+
+---
+
+## 6. Anti-Patterns to Avoid
+
+| Anti-Pattern | Why It Hurts | Do This Instead |
+| --- | --- | --- |
+| Calling `desktop_snapshot(mode="full")` on every turn | Wastes thousands of vision tokens and slows inference 2–5×. | Use `desktop_state` (100–300 text tokens). Only snapshot when semantic nodes are missing. |
+| Calling `desktop_act` with old `expected_rev` after a modal opens | Guaranteed `ERR_STALE_STATE`. | Re-read `desktop_state` whenever windows open/close. |
+| Typing into a pre-filled field without `replace: true` | Appends text to existing value (`initial-contentNewText`). | Pass `"replace": true` in `type_text`. |
+| Trying to click through a visual GTK Save dialog | No GTK Save dialog opens — `wayagent-portal` intercepts it on D-Bus! | Call `desktop_wait(portal_request)` → `desktop_portal_respond`. |
+| Driving Inkscape/GIMP GUI to generate a simple SVG/poster | Small/medium models burn 3–7× more tokens and often fail. | Generate the SVG/HTML directly unless the user specifically requires GUI editing. |
