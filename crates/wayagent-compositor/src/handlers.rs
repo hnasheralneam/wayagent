@@ -109,6 +109,7 @@ impl CompositorHandler for WayAgentState {
         // Update managed window metadata & damage tracking
         let now = Instant::now();
         let mut any_meaningful = false;
+        let mut metadata_changed = false;
 
         for managed in self.windows.values_mut() {
             if managed
@@ -129,10 +130,16 @@ impl CompositorHandler for WayAgentState {
                     }
                 });
                 if let Some(t) = new_title {
-                    managed.title = t;
+                    if managed.title != t {
+                        managed.title = t;
+                        metadata_changed = true;
+                    }
                 }
                 if let Some(a) = new_app_id {
-                    managed.app_id = a;
+                    if managed.app_id != a {
+                        managed.app_id = a;
+                        metadata_changed = true;
+                    }
                 }
 
                 if damage_rects.is_empty() {
@@ -146,6 +153,10 @@ impl CompositorHandler for WayAgentState {
                 }
                 break;
             }
+        }
+
+        if metadata_changed {
+            self.bump_rev();
         }
 
         // Check popup commits and mark parent window dirty for rendering

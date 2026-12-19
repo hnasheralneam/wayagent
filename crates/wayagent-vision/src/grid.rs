@@ -3,24 +3,44 @@ use tiny_skia::{Color, FillRule, Paint, PathBuilder, Pixmap, Rect as SkRect, Str
 
 pub const GRID_CELL_PX: u32 = 64;
 
-/// Compute the pixel center of a labeled grid cell such as `"A1"` or `"T11"`.
+/// Format a 0-based column index as bijective base-26 (`0 -> "A"`, `25 -> "Z"`, `26 -> "AA"`).
+pub fn col_to_label(mut col: u32) -> String {
+    let mut chars = Vec::new();
+    loop {
+        chars.push((b'A' + (col % 26) as u8) as char);
+        if col < 26 {
+            break;
+        }
+        col = col / 26 - 1;
+    }
+    chars.reverse();
+    chars.into_iter().collect()
+}
+
+/// Compute the pixel center of a labeled grid cell such as `"A1"`, `"T11"`, or `"AA1"`.
 pub fn grid_cell_center(label: &str) -> Option<(i32, i32)> {
     let label = label.trim().to_ascii_uppercase();
     let bytes = label.as_bytes();
-    if bytes.len() < 2 {
+    let split_idx = bytes.iter().position(|b| !b.is_ascii_uppercase())?;
+    if split_idx == 0 || split_idx == bytes.len() {
         return None;
     }
-    let col_ch = bytes[0];
-    if !col_ch.is_ascii_uppercase() {
-        return None;
+
+    let mut col: i32 = 0;
+    for &b in &bytes[..split_idx] {
+        let digit = (b - b'A') as i32 + 1;
+        col = col.checked_mul(26)?.checked_add(digit)?;
     }
-    let col = (col_ch - b'A') as i32;
-    let row: i32 = label[1..].parse().ok()?;
+    let col_idx = col.checked_sub(1)?;
+
+    let row: i32 = label[split_idx..].parse().ok()?;
     if row <= 0 {
         return None;
     }
     let cell = GRID_CELL_PX as i32;
-    Some((col * cell + cell / 2, (row - 1) * cell + cell / 2))
+    let cx = col_idx.checked_mul(cell)?.checked_add(cell / 2)?;
+    let cy = row.checked_sub(1)?.checked_mul(cell)?.checked_add(cell / 2)?;
+    Some((cx, cy))
 }
 
 /// Composite a high-contrast 64px Set-of-Mark coordinate grid (`A1`..`T11` on 1280x720)
@@ -71,17 +91,17 @@ pub fn apply_som_grid(rgba: &[u8], width: u32, height: u32) -> Result<Vec<u8>> {
         pixmap.stroke_path(&path, &line, &line_stroke, Transform::identity(), None);
     }
 
-    // Draw cell labels (A1..T11) in top-left of each 64px cell
-    let cols = width.div_ceil(GRID_CELL_PX);
-    let rows = height.div_ceil(GRID_CELL_PX);
+    // Draw cell labels (A1..T11 on 1280x720) in top-left of each complete 64px cell
+    let cols = width / GRID_CELL_PX;
+    let rows = height / GRID_CELL_PX;
 
     let mut pill_paint = Paint::default();
     pill_paint.set_color(Color::from_rgba8(0, 0, 0, 185));
 
     for r in 0..rows {
         for c in 0..cols {
-            let col_char = (b'A' + (c as u8 % 26)) as char;
-            let label = format!("{col_char}{}", r + 1);
+            let col_label = col_to_label(c);
+            let label = format!("{col_label}{}", r + 1);
             let lx = (c * GRID_CELL_PX + 3) as f32;
             let ly = (r * GRID_CELL_PX + 3) as f32;
             let pill_w = (label.len() as f32) * 6.0 + 4.0;
@@ -188,6 +208,14 @@ mod tests {
     fn cell_center_mapping() {
         assert_eq!(grid_cell_center("A1"), Some((32, 32)));
         assert_eq!(grid_cell_center("B2"), Some((96, 96)));
+        assert_eq!(grid_cell_center("Z1"), Some((25 * 64 + 32, 32)));
+        assert_eq!(grid_cell_center("AA1"), Some((26 * 64 + 32, 32)));
+        assert_eq!(col_to_label(0), "A");
+        assert_eq!(col_to_label(25), "Z");
+        assert_eq!(col_to_label(26), "AA");
+        assert_eq!(col_to_label(27), "AB");
+        assert_eq!(grid_cell_center("A999999999"), None);
+        assert_eq!(grid_cell_center("A0"), None);
     }
 
     #[test]
@@ -196,5 +224,15 @@ mod tests {
         let out = apply_som_grid(&blank, 128, 128).unwrap();
         assert_eq!(out.len(), blank.len());
         assert_ne!(out, blank);
+    }
+
+    #[test]
+    fn grid_overlay_1280x720_omits_partial_row_12_pills() {
+        let blank = vec![255u8; 1280 * 720 * 4];
+        let out = apply_som_grid(&blank, 1280, 720).unwrap();
+        // Row 12 starts at y = 11 * 64 = 704; pill would be at x = 3..25, y = 707..718.
+        // Without a row-12 pill, pixel (10, 710) remains untouched white (255,255,255,255).
+        let idx = (710 * 1280 + 10) * 4;
+        assert_eq!(&out[idx..idx + 4], &[255, 255, 255, 255]);
     }
 }

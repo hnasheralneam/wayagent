@@ -331,10 +331,39 @@ impl WayAgentState {
     }
 
     pub fn is_window_privacy_locked(&self, window_id: &str) -> bool {
-        matches!(
-            &self.control_mode,
-            ControlMode::HumanTakeover { window_id: locked, .. } if locked == window_id
-        )
+        let ControlMode::HumanTakeover {
+            window_id: ref locked_wid,
+            locked_pid,
+            ..
+        } = self.control_mode
+        else {
+            return false;
+        };
+        if locked_wid == window_id {
+            return true;
+        }
+        if let Some(w) = self.windows.get(window_id) {
+            if locked_pid != 0 && w.pid == locked_pid {
+                return true;
+            }
+        }
+        // Walk parent_window_id chain with a cycle guard so child/popup toplevels
+        // parented to the taken-over window are also covered by the privacy curtain.
+        let mut cur = window_id;
+        for _ in 0..32 {
+            let Some(parent) = self
+                .windows
+                .get(cur)
+                .and_then(|w| w.parent_window_id.as_deref())
+            else {
+                break;
+            };
+            if parent == locked_wid {
+                return true;
+            }
+            cur = parent;
+        }
+        false
     }
 
     pub fn allocate_virtual_window(
@@ -589,6 +618,13 @@ impl WayAgentState {
                 let _ = reply.send(res);
             }
             CompositorCommand::CaptureTakeoverFrame { window_id, reply } => {
+                if !self.is_window_privacy_locked(&window_id) {
+                    let _ = reply.send(Err(WireError::new(
+                        ErrorCode::ErrTakeoverNotFound,
+                        format!("human takeover is not active for window {window_id}"),
+                    )));
+                    return;
+                }
                 let res =
                     crate::renderer::capture_window_rgba(self, &window_id, SnapshotRegion::Full);
                 let _ = reply.send(res);
@@ -599,18 +635,12 @@ impl WayAgentState {
                 actions,
                 reply,
             } => {
-                if let ControlMode::HumanTakeover {
-                    window_id: ref locked_wid,
-                    ..
-                } = self.control_mode
-                {
-                    if locked_wid == &window_id {
-                        let _ = reply.send(Err(WireError::new(
-                            ErrorCode::ErrHumanControlActive,
-                            "human takeover is active on this window; agent seat is detached",
-                        )));
-                        return;
-                    }
+                if self.is_window_privacy_locked(&window_id) {
+                    let _ = reply.send(Err(WireError::new(
+                        ErrorCode::ErrHumanControlActive,
+                        "human takeover is active on this window; agent seat is detached",
+                    )));
+                    return;
                 }
                 if expected_rev != self.state_rev {
                     let _ = reply.send(Err(WireError::stale_state(
@@ -627,7 +657,15 @@ impl WayAgentState {
                     )));
                     return;
                 }
-                // Clear dirty rects before batch to track post-action damage
+                if actions.is_empty() {
+                    let dirty = self.windows.get(&window_id).and_then(|w| {
+                        wayagent_vision::merge_and_pad_rects(&w.dirty_rects, 16, w.width, w.height)
+                    });
+                    let _ = reply.send(Ok((self.state_rev, 0, dirty)));
+                    return;
+                }
+
+                // Clear dirty rects before non-empty batch to track post-action damage
                 if let Some(w) = self.windows.get_mut(&window_id) {
                     w.dirty_rects.clear();
                 }
@@ -690,6 +728,13 @@ impl WayAgentState {
                 reason,
                 reply,
             } => {
+                if matches!(self.control_mode, ControlMode::HumanTakeover { .. }) {
+                    let _ = reply.send(Err(WireError::new(
+                        ErrorCode::ErrHumanControlActive,
+                        "another human takeover session is already active",
+                    )));
+                    return;
+                }
                 let Some(w) = self.windows.get(&window_id) else {
                     let _ = reply.send(Err(WireError::new(
                         ErrorCode::ErrWindowNotFound,
@@ -737,6 +782,13 @@ impl WayAgentState {
                 action,
                 reply,
             } => {
+                if !self.is_window_privacy_locked(&window_id) {
+                    let _ = reply.send(Err(WireError::new(
+                        ErrorCode::ErrTakeoverNotFound,
+                        format!("human takeover is not active for window {window_id}"),
+                    )));
+                    return;
+                }
                 let res = crate::input::execute_action(self, &window_id, &action);
                 let _ = self.display_handle.flush_clients();
                 self.arm_frame_pacer();

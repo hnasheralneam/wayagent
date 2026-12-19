@@ -7,7 +7,7 @@ use std::time::Duration;
 use anyhow::Result;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Query, State};
-use axum::http::StatusCode;
+use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::get;
 use axum::Router;
@@ -17,7 +17,7 @@ use rand::RngCore;
 use serde::{Deserialize, Serialize};
 use subtle::ConstantTimeEq;
 use tokio::net::TcpListener;
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 use tracing::{debug, info, warn};
 use wayagent_proto::{Action, ImageFormat, Modifier, MouseButton};
 
@@ -78,7 +78,9 @@ pub struct TakeoverServerHandle {
 
 struct AppState {
     token_bytes: Vec<u8>,
-    client_connected: AtomicBool,
+    viewer_token_used: AtomicBool,
+    ws_token_used: AtomicBool,
+    shutdown_rx: watch::Receiver<bool>,
     event_tx: mpsc::Sender<TakeoverEvent>,
 }
 
@@ -93,6 +95,28 @@ impl AppState {
         }
         bool::from(pb.ct_eq(&self.token_bytes))
     }
+
+    fn is_shutting_down(&self) -> bool {
+        *self.shutdown_rx.borrow()
+    }
+}
+
+fn is_loopback_origin(origin: &str) -> bool {
+    let lower = origin.to_ascii_lowercase();
+    let rest = if let Some(r) = lower.strip_prefix("http://") {
+        r
+    } else if let Some(r) = lower.strip_prefix("https://") {
+        r
+    } else {
+        return false;
+    };
+    let host_port = rest.split('/').next().unwrap_or("");
+    let host = if let Some(stripped) = host_port.strip_prefix('[') {
+        stripped.split(']').next().unwrap_or("")
+    } else {
+        host_port.split(':').next().unwrap_or("")
+    };
+    matches!(host, "localhost" | "127.0.0.1" | "::1")
 }
 
 /// Generate a cryptographically random 256-bit (64 hex char) one-time bearer token.
@@ -116,9 +140,13 @@ pub async fn spawn_takeover_server(
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let addr = listener.local_addr()?;
 
+    let (shutdown_watch_tx, shutdown_watch_rx) = watch::channel(false);
+
     let state = Arc::new(AppState {
         token_bytes: token.as_bytes().to_vec(),
-        client_connected: AtomicBool::new(false),
+        viewer_token_used: AtomicBool::new(false),
+        ws_token_used: AtomicBool::new(false),
+        shutdown_rx: shutdown_watch_rx,
         event_tx,
     });
 
@@ -132,6 +160,7 @@ pub async fn spawn_takeover_server(
     tokio::spawn(async move {
         let server = axum::serve(listener, app).with_graceful_shutdown(async move {
             let _ = shutdown_rx.await;
+            let _ = shutdown_watch_tx.send(true);
         });
         if let Err(e) = server.await {
             warn!(error = %e, "takeover server error");
@@ -157,28 +186,51 @@ async fn serve_viewer(
     State(state): State<Arc<AppState>>,
     Query(params): Query<HashMap<String, String>>,
 ) -> Response {
-    if !state.verify_token(params.get("token").map(|s| s.as_str())) {
+    if state.is_shutting_down() || !state.verify_token(params.get("token").map(|s| s.as_str())) {
         return (StatusCode::UNAUTHORIZED, "Invalid takeover token").into_response();
     }
-    Html(VIEWER_HTML).into_response()
+    if state
+        .viewer_token_used
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return (StatusCode::UNAUTHORIZED, "Takeover viewer token already consumed")
+            .into_response();
+    }
+    let mut resp = Html(VIEWER_HTML).into_response();
+    resp.headers_mut().insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("no-store"),
+    );
+    resp.headers_mut().insert(
+        header::REFERRER_POLICY,
+        HeaderValue::from_static("no-referrer"),
+    );
+    resp
 }
 
 async fn ws_handler(
     ws: WebSocketUpgrade,
+    headers: HeaderMap,
     State(state): State<Arc<AppState>>,
     Query(params): Query<HashMap<String, String>>,
 ) -> Response {
-    if !state.verify_token(params.get("token").map(|s| s.as_str())) {
+    if let Some(origin) = headers.get(header::ORIGIN).and_then(|v| v.to_str().ok()) {
+        if !is_loopback_origin(origin) {
+            return (StatusCode::FORBIDDEN, "Forbidden Origin").into_response();
+        }
+    }
+    if state.is_shutting_down() || !state.verify_token(params.get("token").map(|s| s.as_str())) {
         return (StatusCode::UNAUTHORIZED, "Invalid takeover token").into_response();
     }
     if state
-        .client_connected
+        .ws_token_used
         .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
         .is_err()
     {
         return (
-            StatusCode::CONFLICT,
-            "Another takeover client is already connected",
+            StatusCode::UNAUTHORIZED,
+            "Takeover WebSocket token already consumed",
         )
             .into_response();
     }
@@ -188,37 +240,32 @@ async fn ws_handler(
 async fn handle_ws(socket: WebSocket, state: Arc<AppState>) {
     let (mut ws_tx, mut ws_rx) = socket.split();
     let mut ticker = tokio::time::interval(Duration::from_millis(120));
+    ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut shutdown_rx = state.shutdown_rx.clone();
+
+    if *shutdown_rx.borrow() {
+        let _ = ws_tx.close().await;
+        return;
+    }
 
     loop {
         tokio::select! {
-            _ = ticker.tick() => {
-                let (tx, rx) = oneshot::channel();
-                if state.event_tx.send(TakeoverEvent::RequestFrame(tx)).await.is_err() {
+            biased;
+            _ = shutdown_rx.changed() => {
+                if *shutdown_rx.borrow() {
+                    let _ = ws_tx.send(Message::Close(None)).await;
+                    let _ = ws_tx.close().await;
                     break;
-                }
-                if let Ok(Some((width, height, fmt, bytes))) = rx.await {
-                    let msg = TakeoverServerMsg::Tile {
-                        x: 0,
-                        y: 0,
-                        width,
-                        height,
-                        format: match fmt {
-                            ImageFormat::Webp => "webp".into(),
-                            ImageFormat::Png => "png".into(),
-                        },
-                        data_b64: base64::engine::general_purpose::STANDARD.encode(&bytes),
-                    };
-                    if let Ok(json) = serde_json::to_string(&msg) {
-                        if ws_tx.send(Message::Text(json.into())).await.is_err() {
-                            break;
-                        }
-                    }
                 }
             }
             incoming = ws_rx.next() => {
                 let Some(Ok(msg)) = incoming else {
                     break;
                 };
+                if *shutdown_rx.borrow() {
+                    let _ = ws_tx.close().await;
+                    break;
+                }
                 match msg {
                     Message::Text(txt) => {
                         match serde_json::from_str::<TakeoverClientMsg>(&txt) {
@@ -246,8 +293,118 @@ async fn handle_ws(socket: WebSocket, state: Arc<AppState>) {
                     _ => {}
                 }
             }
+            _ = ticker.tick() => {
+                let (tx, rx) = oneshot::channel();
+                let sent = tokio::select! {
+                    biased;
+                    _ = shutdown_rx.changed() => {
+                        if *shutdown_rx.borrow() {
+                            let _ = ws_tx.send(Message::Close(None)).await;
+                            let _ = ws_tx.close().await;
+                            break;
+                        }
+                        continue;
+                    }
+                    res = state.event_tx.send(TakeoverEvent::RequestFrame(tx)) => res.is_ok(),
+                };
+                if !sent {
+                    break;
+                }
+                let frame = tokio::select! {
+                    biased;
+                    _ = shutdown_rx.changed() => {
+                        if *shutdown_rx.borrow() {
+                            let _ = ws_tx.send(Message::Close(None)).await;
+                            let _ = ws_tx.close().await;
+                            break;
+                        }
+                        continue;
+                    }
+                    res = rx => res,
+                };
+                if let Ok(Some((width, height, fmt, bytes))) = frame {
+                    let msg = TakeoverServerMsg::Tile {
+                        x: 0,
+                        y: 0,
+                        width,
+                        height,
+                        format: match fmt {
+                            ImageFormat::Webp => "webp".into(),
+                            ImageFormat::Png => "png".into(),
+                        },
+                        data_b64: base64::engine::general_purpose::STANDARD.encode(&bytes),
+                    };
+                    if let Ok(json) = serde_json::to_string(&msg) {
+                        if ws_tx.send(Message::Text(json.into())).await.is_err() {
+                            break;
+                        }
+                    }
+                }
+            }
         }
     }
+}
 
-    state.client_connected.store(false, Ordering::SeqCst);
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    async fn http_get_status(addr: SocketAddr, path: &str) -> u16 {
+        let mut s = tokio::net::TcpStream::connect(addr).await.unwrap();
+        let req = format!("GET {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n");
+        s.write_all(req.as_bytes()).await.unwrap();
+        let mut buf = Vec::new();
+        s.read_to_end(&mut buf).await.unwrap();
+        let first_line = String::from_utf8_lossy(&buf)
+            .lines()
+            .next()
+            .unwrap_or("")
+            .to_string();
+        first_line
+            .split_whitespace()
+            .nth(1)
+            .and_then(|c| c.parse().ok())
+            .unwrap_or(0)
+    }
+
+    #[tokio::test]
+    async fn takeover_tokens_are_one_time_and_shutdown_closes_active_ws() {
+        let (tx, mut rx) = mpsc::channel(16);
+        let handle = spawn_takeover_server("test", tx).await.unwrap();
+
+        // T7: HTTP viewer token succeeds once, then 401
+        let path = format!("/?token={}", handle.token);
+        assert_eq!(http_get_status(handle.addr, &path).await, 200);
+        assert_eq!(http_get_status(handle.addr, &path).await, 401);
+
+        // T7: WS token succeeds once; second attempt rejected
+        let (mut ws, _) = tokio_tungstenite::connect_async(&handle.ws_url)
+            .await
+            .expect("first ws connect");
+        assert!(
+            tokio_tungstenite::connect_async(&handle.ws_url).await.is_err(),
+            "second ws connect must fail"
+        );
+
+        // T2: Trigger shutdown while WS is active -> WS closes immediately and no further input arrives
+        let _ = handle.shutdown_tx.send(());
+        let closed = tokio::time::timeout(Duration::from_secs(2), async {
+            while let Some(msg) = ws.next().await {
+                match msg {
+                    Ok(tokio_tungstenite::tungstenite::Message::Close(_)) | Err(_) => return true,
+                    _ => {}
+                }
+            }
+            true
+        })
+        .await
+        .unwrap_or(false);
+        assert!(closed, "active WS must close immediately on shutdown");
+
+        // Drain any pre-shutdown frame request; no Input event should appear
+        while let Ok(ev) = rx.try_recv() {
+            assert!(!matches!(ev, TakeoverEvent::Input(_)));
+        }
+    }
 }

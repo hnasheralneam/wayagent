@@ -173,7 +173,11 @@ fn main() -> Result<()> {
     let atspi_addr = session_env.get("AT_SPI_BUS_ADDRESS").cloned();
 
     let portal = if let Some(ref addr) = dbus_addr {
-        match rt.block_on(wayagent_portal::PortalManager::start(addr, event_tx.clone())) {
+        match rt.block_on(wayagent_portal::PortalManager::start(
+            addr,
+            event_tx.clone(),
+            session_env.clone(),
+        )) {
             Ok(p) => Some(p),
             Err(e) => {
                 tracing::warn!(error = %e, "failed to start wayagent-portal");

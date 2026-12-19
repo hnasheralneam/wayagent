@@ -6,6 +6,7 @@ use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use crate::error::ProtocolError;
 
 pub const MAX_FRAME_LEN: usize = 16 * 1024 * 1024; // 16 MiB
+pub const MAX_MEMFD_LEN: usize = 64 * 1024 * 1024; // 64 MiB
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -153,11 +154,11 @@ pub mod memfd_ipc {
         )
         .map_err(|e| ProtocolError::Io(std::io::Error::from_raw_os_error(e as i32)))?;
 
-        let mut file = unsafe { File::from_raw_fd(fd.as_raw_fd()) };
+        // Transfer ownership cleanly to File so error paths never double-close.
+        let mut file = File::from(fd);
         file.write_all(bytes)?;
         file.seek(SeekFrom::Start(0))?;
-        // Avoid double-close: keep OwnedFd in charge of lifetime.
-        let _ = std::mem::ManuallyDrop::new(file);
+        let fd: OwnedFd = file.into();
 
         let seals = SealFlag::F_SEAL_SHRINK
             | SealFlag::F_SEAL_GROW
@@ -167,13 +168,83 @@ pub mod memfd_ipc {
         Ok(fd)
     }
 
-    /// Read all bytes from a received memfd.
+    /// Read bytes from a received memfd with a hard upper bound (`expected_len` if non-zero,
+    /// otherwise `MAX_MEMFD_LEN`).
     pub fn read_memfd(fd: OwnedFd, expected_len: usize) -> Result<Vec<u8>, ProtocolError> {
+        let max_len = if expected_len > 0 {
+            if expected_len > super::MAX_MEMFD_LEN {
+                return Err(ProtocolError::FrameTooLarge(
+                    expected_len,
+                    super::MAX_MEMFD_LEN,
+                ));
+            }
+            expected_len
+        } else {
+            super::MAX_MEMFD_LEN
+        };
+
         let mut file = File::from(fd);
         file.seek(SeekFrom::Start(0))?;
-        let mut out = Vec::with_capacity(expected_len);
-        file.read_to_end(&mut out)?;
+        let mut out = Vec::with_capacity(max_len.min(1024 * 1024));
+        file.take((max_len as u64).saturating_add(1))
+            .read_to_end(&mut out)?;
+        if out.len() > max_len {
+            return Err(ProtocolError::FrameTooLarge(out.len(), max_len));
+        }
         Ok(out)
+    }
+
+    /// Perform a single `sendmsg` call with optional `SCM_RIGHTS` fd and `MSG_NOSIGNAL`.
+    /// Suitable for both blocking and non-blocking sockets (preserves `WouldBlock`).
+    pub fn send_chunk_with_fd(
+        sock_fd: RawFd,
+        buf: &[u8],
+        attached_fd: Option<RawFd>,
+    ) -> std::io::Result<usize> {
+        let slice = [IoSlice::new(buf)];
+        let res = if let Some(fd) = attached_fd {
+            let fds = [fd];
+            let cmsg = [ControlMessage::ScmRights(&fds)];
+            sendmsg::<UnixAddr>(sock_fd, &slice, &cmsg, MsgFlags::MSG_NOSIGNAL, None)
+        } else {
+            sendmsg::<UnixAddr>(sock_fd, &slice, &[], MsgFlags::MSG_NOSIGNAL, None)
+        };
+        res.map_err(|e| std::io::Error::from_raw_os_error(e as i32))
+    }
+
+    /// Perform a single `recvmsg` call with `MSG_CMSG_CLOEXEC`, draining and closing any
+    /// extra `SCM_RIGHTS` fds beyond the first captured into `received_fd`.
+    /// Suitable for both blocking and non-blocking sockets (preserves `WouldBlock`).
+    pub fn recv_chunk_with_fd(
+        sock_fd: RawFd,
+        buf: &mut [u8],
+        received_fd: &mut Option<OwnedFd>,
+    ) -> std::io::Result<usize> {
+        let mut iov = [IoSliceMut::new(buf)];
+        let mut cmsg_space = nix::cmsg_space!([RawFd; 4]);
+        let msg = recvmsg::<UnixAddr>(
+            sock_fd,
+            &mut iov,
+            Some(&mut cmsg_space),
+            MsgFlags::MSG_CMSG_CLOEXEC,
+        )
+        .map_err(|e| std::io::Error::from_raw_os_error(e as i32))?;
+
+        let cmsgs = msg
+            .cmsgs()
+            .map_err(|e| std::io::Error::from_raw_os_error(e as i32))?;
+        for cmsg in cmsgs {
+            if let ControlMessageOwned::ScmRights(fds) = cmsg {
+                for fd in fds {
+                    // Wrap every received fd immediately so extras are always closed on drop.
+                    let owned = unsafe { OwnedFd::from_raw_fd(fd) };
+                    if received_fd.is_none() {
+                        *received_fd = Some(owned);
+                    }
+                }
+            }
+        }
+        Ok(msg.bytes)
     }
 
     /// Send a single length-prefixed JSON frame along with an optional SCM_RIGHTS fd
@@ -189,22 +260,10 @@ pub mod memfd_ipc {
                 actual: frame.len(),
             });
         }
-        let header_slice = [IoSlice::new(&frame[..4])];
         let mut sent_header = 0usize;
         while sent_header < 4 {
-            let slice = [IoSlice::new(&frame[sent_header..4])];
-            let n = if sent_header == 0 {
-                if let Some(fd) = attached_fd {
-                    let fds = [fd];
-                    let cmsg = [ControlMessage::ScmRights(&fds)];
-                    sendmsg::<UnixAddr>(sock_fd, &slice, &cmsg, MsgFlags::empty(), None)
-                } else {
-                    sendmsg::<UnixAddr>(sock_fd, &header_slice, &[], MsgFlags::empty(), None)
-                }
-            } else {
-                sendmsg::<UnixAddr>(sock_fd, &slice, &[], MsgFlags::empty(), None)
-            }
-            .map_err(|e| ProtocolError::Io(std::io::Error::from_raw_os_error(e as i32)))?;
+            let fd_opt = if sent_header == 0 { attached_fd } else { None };
+            let n = send_chunk_with_fd(sock_fd, &frame[sent_header..4], fd_opt)?;
             if n == 0 {
                 return Err(ProtocolError::Io(std::io::Error::new(
                     std::io::ErrorKind::WriteZero,
@@ -216,9 +275,7 @@ pub mod memfd_ipc {
 
         let mut offset = 4;
         while offset < frame.len() {
-            let slice = [IoSlice::new(&frame[offset..])];
-            let n = sendmsg::<UnixAddr>(sock_fd, &slice, &[], MsgFlags::empty(), None)
-                .map_err(|e| ProtocolError::Io(std::io::Error::from_raw_os_error(e as i32)))?;
+            let n = send_chunk_with_fd(sock_fd, &frame[offset..], None)?;
             if n == 0 {
                 return Err(ProtocolError::Io(std::io::Error::new(
                     std::io::ErrorKind::WriteZero,
@@ -238,34 +295,14 @@ pub mod memfd_ipc {
         let mut received_fd: Option<OwnedFd> = None;
 
         while read_hdr < 4 {
-            let mut iov = [IoSliceMut::new(&mut hdr[read_hdr..])];
-            let mut cmsg_space = nix::cmsg_space!([RawFd; 1]);
-            let msg = recvmsg::<UnixAddr>(
-                sock_fd,
-                &mut iov,
-                Some(&mut cmsg_space),
-                MsgFlags::MSG_CMSG_CLOEXEC,
-            )
-            .map_err(|e| ProtocolError::Io(std::io::Error::from_raw_os_error(e as i32)))?;
-
-            if msg.bytes == 0 {
+            let n = recv_chunk_with_fd(sock_fd, &mut hdr[read_hdr..], &mut received_fd)?;
+            if n == 0 {
                 return Err(ProtocolError::Io(std::io::Error::new(
                     std::io::ErrorKind::UnexpectedEof,
                     "peer closed socket",
                 )));
             }
-            if received_fd.is_none() {
-                for cmsg in msg.cmsgs().map_err(|e| {
-                    ProtocolError::Io(std::io::Error::from_raw_os_error(e as i32))
-                })? {
-                    if let ControlMessageOwned::ScmRights(fds) = cmsg {
-                        if let Some(&fd) = fds.first() {
-                            received_fd = Some(unsafe { OwnedFd::from_raw_fd(fd) });
-                        }
-                    }
-                }
-            }
-            read_hdr += msg.bytes;
+            read_hdr += n;
         }
 
         let len = u32::from_be_bytes(hdr) as usize;
@@ -276,16 +313,14 @@ pub mod memfd_ipc {
         let mut payload = vec![0u8; len];
         let mut read_body = 0usize;
         while read_body < len {
-            let mut iov = [IoSliceMut::new(&mut payload[read_body..])];
-            let msg = recvmsg::<UnixAddr>(sock_fd, &mut iov, None, MsgFlags::empty())
-                .map_err(|e| ProtocolError::Io(std::io::Error::from_raw_os_error(e as i32)))?;
-            if msg.bytes == 0 {
+            let n = recv_chunk_with_fd(sock_fd, &mut payload[read_body..], &mut received_fd)?;
+            if n == 0 {
                 return Err(ProtocolError::Io(std::io::Error::new(
                     std::io::ErrorKind::UnexpectedEof,
                     "peer closed socket mid-frame",
                 )));
             }
-            read_body += msg.bytes;
+            read_body += n;
         }
         Ok((payload, received_fd))
     }
@@ -375,5 +410,65 @@ mod tests {
         assert_eq!(decoded, resp);
         let rx_bytes = memfd_ipc::read_memfd(fd.expect("fd"), raw_bytes.len()).expect("read");
         assert_eq!(rx_bytes, raw_bytes);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn read_memfd_enforces_size_limit() {
+        let data = vec![0xAB; 1024];
+        let memfd = memfd_ipc::create_sealed_memfd("limit-test", &data).expect("memfd");
+        let err = memfd_ipc::read_memfd(memfd, 512).unwrap_err();
+        assert!(matches!(err, ProtocolError::FrameTooLarge(_, 512)));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn recv_frame_closes_extra_scm_rights_fds() {
+        use std::os::fd::AsRawFd;
+        use std::os::unix::net::UnixStream;
+
+        let count_fds = || std::fs::read_dir("/proc/self/fd").unwrap().count();
+        let (a, b) = UnixStream::pair().expect("socketpair");
+        let m1 = memfd_ipc::create_sealed_memfd("m1", b"one").unwrap();
+        let m2 = memfd_ipc::create_sealed_memfd("m2", b"two").unwrap();
+        let frame = encode_frame(&ServerResponse::Subscribed).unwrap();
+
+        let before = count_fds();
+        for _ in 0..32 {
+            // Send split header where both chunks attach an SCM_RIGHTS fd.
+            memfd_ipc::send_chunk_with_fd(a.as_raw_fd(), &frame[..2], Some(m1.as_raw_fd())).unwrap();
+            memfd_ipc::send_chunk_with_fd(a.as_raw_fd(), &frame[2..4], Some(m2.as_raw_fd()))
+                .unwrap();
+            memfd_ipc::send_chunk_with_fd(a.as_raw_fd(), &frame[4..], None).unwrap();
+
+            let (_payload, fd) = memfd_ipc::recv_frame_with_fd(b.as_raw_fd()).unwrap();
+            assert!(fd.is_some());
+        }
+        let after = count_fds();
+        assert!(
+            after <= before + 4,
+            "extra SCM_RIGHTS fds leaked: before={before}, after={after}"
+        );
+    }
+
+    #[test]
+    fn batch_validation_caps_count_and_wait() {
+        use crate::actions::{validate_batch, MAX_BATCH_ACTIONS};
+
+        let too_many = vec![
+            Action::ClickPos {
+                x: 1,
+                y: 1,
+                button: MouseButton::Left,
+            };
+            MAX_BATCH_ACTIONS + 1
+        ];
+        assert!(validate_batch(&too_many).is_err());
+
+        let too_much_wait = vec![Action::WaitMs { ms: 2000 }; 16]; // 32_000 > 30_000
+        assert!(validate_batch(&too_much_wait).is_err());
+
+        let ok_wait = vec![Action::WaitMs { ms: 2000 }; 15]; // 30_000 == 30_000
+        assert!(validate_batch(&ok_wait).is_ok());
     }
 }

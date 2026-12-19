@@ -3,6 +3,11 @@ use serde::{Deserialize, Serialize};
 use crate::error::ProtocolError;
 
 pub const MAX_WAIT_MS: u64 = 2000;
+pub const MAX_BATCH_ACTIONS: usize = 256;
+pub const MAX_BATCH_WAIT_MS: u64 = 30_000;
+pub const MAX_SETTLE_WAIT_MS: u64 = 30_000;
+pub const MAX_WAIT_FOR_MS: u64 = 300_000;
+pub const MAX_TAKEOVER_TIMEOUT_S: u64 = 3_600;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -89,4 +94,26 @@ impl Action {
             _ => Ok(()),
         }
     }
+}
+
+pub fn validate_batch(actions: &[Action]) -> Result<(), ProtocolError> {
+    if actions.len() > MAX_BATCH_ACTIONS {
+        return Err(ProtocolError::InvalidAction(format!(
+            "batch has {} actions, exceeding maximum {MAX_BATCH_ACTIONS}",
+            actions.len()
+        )));
+    }
+    let mut total_wait_ms: u64 = 0;
+    for action in actions {
+        action.validate()?;
+        if let Action::WaitMs { ms } = action {
+            total_wait_ms = total_wait_ms.saturating_add(*ms);
+            if total_wait_ms > MAX_BATCH_WAIT_MS {
+                return Err(ProtocolError::InvalidAction(format!(
+                    "cumulative WaitMs ({total_wait_ms}ms) exceeds maximum {MAX_BATCH_WAIT_MS}ms"
+                )));
+            }
+        }
+    }
+    Ok(())
 }

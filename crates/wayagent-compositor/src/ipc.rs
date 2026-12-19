@@ -1,5 +1,5 @@
 use std::collections::BTreeMap;
-use std::os::fd::AsRawFd;
+use std::os::fd::{AsRawFd, OwnedFd};
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -7,19 +7,25 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
+use tokio::io::Interest;
 use tokio::net::{UnixListener, UnixStream};
-use tokio::sync::{broadcast, oneshot, Mutex};
+use tokio::sync::{broadcast, oneshot, Mutex, Semaphore};
 use tracing::{debug, info, warn};
 use wayagent_a11y::{A11yBridge, ClickRefOutcome};
 use wayagent_launcher::append_chromium_flags;
 use wayagent_portal::PortalManager;
 use wayagent_proto::framing::memfd_ipc;
 use wayagent_proto::{
-    encode_frame, Action, ClientMessage, ErrorCode, ImageFormat, ImagePayload, ServerEvent,
-    ServerResponse, SnapshotRegion, WaitCondition, WireError,
+    encode_frame, validate_batch, Action, ClientMessage, ErrorCode, ImageFormat, ImagePayload,
+    ProtocolError, ServerEvent, ServerResponse, SnapshotRegion, WaitCondition, WireError,
+    MAX_FRAME_LEN, MAX_SETTLE_WAIT_MS, MAX_TAKEOVER_TIMEOUT_S, MAX_WAIT_FOR_MS,
 };
 
 use crate::state::CompositorCommand;
+
+const MAX_IPC_CLIENTS: usize = 128;
+const FRAME_READ_TIMEOUT: Duration = Duration::from_secs(5);
+const FRAME_WRITE_TIMEOUT: Duration = Duration::from_secs(5);
 
 pub struct ActiveTakeoverHandle {
     pub session_id: String,
@@ -47,28 +53,198 @@ pub async fn run_ipc_server(ctx: Arc<IpcContext>) -> Result<()> {
     std::fs::set_permissions(&ctx.socket_path, std::fs::Permissions::from_mode(0o600))?;
     info!(socket = %ctx.socket_path.display(), "wayagentd IPC server listening");
 
+    let conn_limit = Arc::new(Semaphore::new(MAX_IPC_CLIENTS));
+
     loop {
-        let (stream, _) = listener.accept().await?;
-        let ctx_clone = ctx.clone();
-        tokio::spawn(async move {
-            if let Err(e) = handle_client(stream, ctx_clone).await {
-                debug!(error = %e, "IPC client disconnected");
+        let permit = match conn_limit.clone().acquire_owned().await {
+            Ok(p) => p,
+            Err(_) => break,
+        };
+        match listener.accept().await {
+            Ok((stream, _)) => {
+                let ctx_clone = ctx.clone();
+                tokio::spawn(async move {
+                    let _permit = permit;
+                    if let Err(e) = handle_client(stream, ctx_clone).await {
+                        debug!(error = %e, "IPC client disconnected");
+                    }
+                });
             }
-        });
+            Err(e) => {
+                drop(permit);
+                warn!(error = %e, "IPC accept error; continuing");
+                // Back off briefly on fd/memory exhaustion instead of spinning or exiting.
+                let is_resource_err = matches!(
+                    e.raw_os_error(),
+                    Some(libc::EMFILE | libc::ENFILE | libc::ENOBUFS | libc::ENOMEM)
+                );
+                if is_resource_err {
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                }
+            }
+        }
     }
+    Ok(())
+}
+
+async fn recv_frame_async(stream: &UnixStream) -> Result<(Vec<u8>, Option<OwnedFd>), ProtocolError> {
+    let mut hdr = [0u8; 4];
+    let mut read_hdr = 0usize;
+    let mut received_fd: Option<OwnedFd> = None;
+
+    // Wait indefinitely for the first byte of the next frame (0 blocking threads).
+    while read_hdr == 0 {
+        stream.readable().await?;
+        match stream.try_io(Interest::READABLE, || {
+            memfd_ipc::recv_chunk_with_fd(stream.as_raw_fd(), &mut hdr[..], &mut received_fd)
+        }) {
+            Ok(0) => {
+                return Err(ProtocolError::Io(std::io::Error::new(
+                    std::io::ErrorKind::UnexpectedEof,
+                    "peer closed socket",
+                )));
+            }
+            Ok(n) => read_hdr += n,
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => continue,
+            Err(e) => return Err(ProtocolError::Io(e)),
+        }
+    }
+
+    // Once the first byte arrives, enforce a bounded deadline for the rest of the frame.
+    let rest = async {
+        while read_hdr < 4 {
+            stream.readable().await?;
+            match stream.try_io(Interest::READABLE, || {
+                memfd_ipc::recv_chunk_with_fd(
+                    stream.as_raw_fd(),
+                    &mut hdr[read_hdr..],
+                    &mut received_fd,
+                )
+            }) {
+                Ok(0) => {
+                    return Err(ProtocolError::Io(std::io::Error::new(
+                        std::io::ErrorKind::UnexpectedEof,
+                        "peer closed socket mid-header",
+                    )));
+                }
+                Ok(n) => read_hdr += n,
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => continue,
+                Err(e) => return Err(ProtocolError::Io(e)),
+            }
+        }
+
+        let len = u32::from_be_bytes(hdr) as usize;
+        if len > MAX_FRAME_LEN {
+            return Err(ProtocolError::FrameTooLarge(len, MAX_FRAME_LEN));
+        }
+
+        let mut payload = vec![0u8; len];
+        let mut read_body = 0usize;
+        while read_body < len {
+            stream.readable().await?;
+            match stream.try_io(Interest::READABLE, || {
+                memfd_ipc::recv_chunk_with_fd(
+                    stream.as_raw_fd(),
+                    &mut payload[read_body..],
+                    &mut received_fd,
+                )
+            }) {
+                Ok(0) => {
+                    return Err(ProtocolError::Io(std::io::Error::new(
+                        std::io::ErrorKind::UnexpectedEof,
+                        "peer closed socket mid-frame",
+                    )));
+                }
+                Ok(n) => read_body += n,
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => continue,
+                Err(e) => return Err(ProtocolError::Io(e)),
+            }
+        }
+        Ok((payload, received_fd))
+    };
+
+    tokio::time::timeout(FRAME_READ_TIMEOUT, rest)
+        .await
+        .map_err(|_| {
+            ProtocolError::Io(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                "timed out reading IPC frame",
+            ))
+        })?
+}
+
+async fn send_response_async(
+    stream: &UnixStream,
+    resp: &ServerResponse,
+    memfd_bytes: Option<&[u8]>,
+) -> Result<()> {
+    let frame = encode_frame(resp)?;
+    let memfd = match memfd_bytes {
+        Some(bytes) => Some(memfd_ipc::create_sealed_memfd("wayagent-frame", bytes)?),
+        None => None,
+    };
+    let attached_fd = memfd.as_ref().map(|f| f.as_raw_fd());
+
+    let write_fut = async {
+        let mut sent_header = 0usize;
+        while sent_header < 4 {
+            stream.writable().await?;
+            let fd_opt = if sent_header == 0 { attached_fd } else { None };
+            match stream.try_io(Interest::WRITABLE, || {
+                memfd_ipc::send_chunk_with_fd(
+                    stream.as_raw_fd(),
+                    &frame[sent_header..4],
+                    fd_opt,
+                )
+            }) {
+                Ok(0) => {
+                    return Err(anyhow::anyhow!("socket closed during header send"));
+                }
+                Ok(n) => sent_header += n,
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => continue,
+                Err(e) => return Err(e.into()),
+            }
+        }
+
+        let mut offset = 4usize;
+        while offset < frame.len() {
+            stream.writable().await?;
+            match stream.try_io(Interest::WRITABLE, || {
+                memfd_ipc::send_chunk_with_fd(stream.as_raw_fd(), &frame[offset..], None)
+            }) {
+                Ok(0) => {
+                    return Err(anyhow::anyhow!("socket closed during payload send"));
+                }
+                Ok(n) => offset += n,
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => continue,
+                Err(e) => return Err(e.into()),
+            }
+        }
+        Ok::<(), anyhow::Error>(())
+    };
+
+    tokio::time::timeout(FRAME_WRITE_TIMEOUT, write_fut)
+        .await
+        .map_err(|_| anyhow::anyhow!("timed out writing IPC response"))??;
+    Ok(())
 }
 
 async fn handle_client(stream: UnixStream, ctx: Arc<IpcContext>) -> Result<()> {
-    let std_stream = stream.into_std()?;
-    std_stream.set_nonblocking(false)?;
-    let sock = Arc::new(std_stream);
-
     loop {
-        let sock_read = sock.clone();
-        let (payload, _fd) = tokio::task::spawn_blocking(move || {
-            memfd_ipc::recv_frame_with_fd(sock_read.as_raw_fd())
-        })
-        .await??;
+        let (payload, _fd) = match recv_frame_async(&stream).await {
+            Ok(v) => v,
+            Err(ProtocolError::FrameTooLarge(len, max)) => {
+                let resp = ServerResponse::Error {
+                    error: WireError::new(
+                        ErrorCode::ErrInvalidAction,
+                        format!("frame length {len} exceeds maximum {max}"),
+                    ),
+                };
+                let _ = send_response_async(&stream, &resp, None).await;
+                return Ok(());
+            }
+            Err(e) => return Err(e.into()),
+        };
 
         let msg: ClientMessage = match serde_json::from_slice(&payload) {
             Ok(m) => m,
@@ -76,56 +252,55 @@ async fn handle_client(stream: UnixStream, ctx: Arc<IpcContext>) -> Result<()> {
                 let resp = ServerResponse::Error {
                     error: WireError::new(ErrorCode::ErrInvalidAction, format!("bad JSON: {e}")),
                 };
-                send_response(&sock, &resp, None).await?;
+                send_response_async(&stream, &resp, None).await?;
                 continue;
             }
         };
 
         match msg {
             ClientMessage::Subscribe { filter } => {
-                send_response(&sock, &ServerResponse::Subscribed, None).await?;
+                send_response_async(&stream, &ServerResponse::Subscribed, None).await?;
                 let mut rx = ctx.event_tx.subscribe();
+                let mut drain_buf = [0u8; 64];
                 loop {
-                    match rx.recv().await {
-                        Ok(ev) => {
-                            if filter.matches(&ev) {
-                                send_response(&sock, &ServerResponse::Event { event: ev }, None)
-                                    .await?;
+                    tokio::select! {
+                        res = rx.recv() => {
+                            match res {
+                                Ok(ev) => {
+                                    if filter.matches(&ev) {
+                                        send_response_async(
+                                            &stream,
+                                            &ServerResponse::Event { event: ev },
+                                            None,
+                                        )
+                                        .await?;
+                                    }
+                                }
+                                Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                                Err(broadcast::error::RecvError::Closed) => break,
                             }
                         }
-                        Err(broadcast::error::RecvError::Lagged(_)) => continue,
-                        Err(broadcast::error::RecvError::Closed) => break,
+                        readable = stream.readable() => {
+                            if readable.is_err() {
+                                break;
+                            }
+                            match stream.try_read(&mut drain_buf) {
+                                Ok(0) => break, // Peer closed connection
+                                Ok(_) => {}
+                                Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => continue,
+                                Err(_) => break,
+                            }
+                        }
                     }
                 }
                 return Ok(());
             }
             other => {
                 let (resp, img_bytes) = dispatch_message(other, &ctx).await;
-                send_response(&sock, &resp, img_bytes.as_deref()).await?;
+                send_response_async(&stream, &resp, img_bytes.as_deref()).await?;
             }
         }
     }
-}
-
-async fn send_response(
-    sock: &Arc<std::os::unix::net::UnixStream>,
-    resp: &ServerResponse,
-    memfd_bytes: Option<&[u8]>,
-) -> Result<()> {
-    let frame = encode_frame(resp)?;
-    let bytes_owned = memfd_bytes.map(|b| b.to_vec());
-    let sock_w = sock.clone();
-    tokio::task::spawn_blocking(move || {
-        if let Some(bytes) = bytes_owned {
-            let memfd = memfd_ipc::create_sealed_memfd("wayagent-frame", &bytes)?;
-            memfd_ipc::send_frame_with_fd(sock_w.as_raw_fd(), &frame, Some(memfd.as_raw_fd()))?;
-        } else {
-            memfd_ipc::send_frame_with_fd(sock_w.as_raw_fd(), &frame, None)?;
-        }
-        Ok::<(), anyhow::Error>(())
-    })
-    .await??;
-    Ok(())
 }
 
 async fn dispatch_message(
@@ -154,14 +329,14 @@ async fn dispatch_message(
                 );
             }
             match rx.await {
-                Ok(Ok((state_rev, mut windows))) => {
+                Ok(Ok((mut state_rev, mut windows))) => {
                     let mut trees = Vec::new();
                     if let Some(ref a11y) = ctx.a11y {
                         for w in &mut windows {
                             if w.privacy_locked {
                                 continue;
                             }
-                            if let Ok((tree, _changed)) = a11y
+                            if let Ok((mut tree, changed)) = a11y
                                 .crawl_window(
                                     &w.window_id,
                                     w.pid,
@@ -175,6 +350,37 @@ async fn dispatch_message(
                                 .await
                             {
                                 w.a11y_node_count = tree.node_count;
+                                if changed {
+                                    let (btx, brx) = oneshot::channel();
+                                    if ctx
+                                        .cmd_tx
+                                        .send(CompositorCommand::BumpRevFromA11y {
+                                            window_id: w.window_id.clone(),
+                                            node_count: tree.node_count,
+                                            reply: btx,
+                                        })
+                                        .is_ok()
+                                    {
+                                        if let Ok(new_rev) = brx.await {
+                                            let old_prefix = format!("# rev={state_rev} ");
+                                            let new_prefix = format!("# rev={new_rev} ");
+                                            state_rev = new_rev;
+                                            tree.state_rev = new_rev;
+                                            if tree.compact_text.starts_with(&old_prefix) {
+                                                tree.compact_text.replace_range(
+                                                    0..old_prefix.len(),
+                                                    &new_prefix,
+                                                );
+                                            }
+                                            let _ = ctx.event_tx.send(ServerEvent::TreeChanged {
+                                                state_rev: new_rev,
+                                                window_id: w.window_id.clone(),
+                                                hash: tree.hash.clone(),
+                                                compact_tree: tree.compact_text.clone(),
+                                            });
+                                        }
+                                    }
+                                }
                                 trees.push(tree);
                             }
                         }
@@ -286,11 +492,24 @@ async fn dispatch_message(
             wait_settle_ms,
             return_dirty_crop,
         } => {
-            for a in &actions {
-                if let Err(e) = a.validate() {
+            if let Err(e) = validate_batch(&actions) {
+                return (
+                    ServerResponse::Error {
+                        error: WireError::new(ErrorCode::ErrInvalidAction, e.to_string()),
+                    },
+                    None,
+                );
+            }
+            if let Some(wait_ms) = wait_settle_ms {
+                if wait_ms > MAX_SETTLE_WAIT_MS {
                     return (
                         ServerResponse::Error {
-                            error: WireError::new(ErrorCode::ErrInvalidAction, e.to_string()),
+                            error: WireError::new(
+                                ErrorCode::ErrInvalidAction,
+                                format!(
+                                    "wait_settle_ms ({wait_ms}) exceeds maximum {MAX_SETTLE_WAIT_MS}"
+                                ),
+                            ),
                         },
                         None,
                     );
@@ -532,6 +751,9 @@ async fn dispatch_message(
             command
                 .args(&final_cmd[1..])
                 .env_remove("DISPLAY")
+                .env_remove("WAYLAND_DISPLAY")
+                .env_remove("DBUS_SESSION_BUS_ADDRESS")
+                .env_remove("AT_SPI_BUS_ADDRESS")
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::inherit());
@@ -542,13 +764,12 @@ async fn dispatch_message(
                 command.env(k, v);
             }
             wayagent_launcher::session::configure_child_pdeathsig(&mut command);
-            match command.spawn() {
-                Ok(child) => {
-                    let pid = child.id();
+            match tokio::process::Command::from(command).spawn() {
+                Ok(mut child) => {
+                    let pid = child.id().unwrap_or(0);
                     info!(pid, cmd = ?final_cmd, "launched app inside isolated session");
-                    tokio::task::spawn_blocking(move || {
-                        let mut c = child;
-                        let _ = c.wait();
+                    tokio::spawn(async move {
+                        let _ = child.wait().await;
                     });
                     (ServerResponse::AppLaunched { pid }, None)
                 }
@@ -567,6 +788,20 @@ async fn dispatch_message(
             condition,
             timeout_ms,
         } => {
+            if timeout_ms > MAX_WAIT_FOR_MS {
+                return (
+                    ServerResponse::Error {
+                        error: WireError::new(
+                            ErrorCode::ErrInvalidAction,
+                            format!("timeout_ms ({timeout_ms}) exceeds maximum {MAX_WAIT_FOR_MS}"),
+                        ),
+                    },
+                    None,
+                );
+            }
+            let deadline = tokio::time::sleep(Duration::from_millis(timeout_ms));
+            tokio::pin!(deadline);
+
             if let WaitCondition::Settled {
                 ref window_id,
                 quiet_ms,
@@ -582,37 +817,49 @@ async fn dispatch_message(
                     })
                     .is_ok()
                 {
-                    if let Ok(Some((state_rev, dirty_rect))) = rx.await {
-                        return (
-                            ServerResponse::WaitResult {
-                                matched: true,
-                                event: Some(ServerEvent::SurfaceSettled {
-                                    state_rev,
-                                    window_id: window_id.clone(),
-                                    dirty_rect,
-                                }),
-                            },
-                            None,
-                        );
+                    tokio::select! {
+                        _ = &mut deadline => {
+                            return (ServerResponse::WaitResult { matched: false, event: None }, None);
+                        }
+                        res = rx => {
+                            if let Ok(Some((state_rev, dirty_rect))) = res {
+                                return (
+                                    ServerResponse::WaitResult {
+                                        matched: true,
+                                        event: Some(ServerEvent::SurfaceSettled {
+                                            state_rev,
+                                            window_id: window_id.clone(),
+                                            dirty_rect,
+                                        }),
+                                    },
+                                    None,
+                                );
+                            }
+                        }
                     }
                 }
             }
             if matches!(condition, WaitCondition::PortalRequest) {
                 if let Some(ref portal) = ctx.portal {
-                    if let Some(ev) = portal.first_pending_event().await {
-                        return (
-                            ServerResponse::WaitResult {
-                                matched: true,
-                                event: Some(ev),
-                            },
-                            None,
-                        );
+                    tokio::select! {
+                        _ = &mut deadline => {
+                            return (ServerResponse::WaitResult { matched: false, event: None }, None);
+                        }
+                        ev_opt = portal.first_pending_event() => {
+                            if let Some(ev) = ev_opt {
+                                return (
+                                    ServerResponse::WaitResult {
+                                        matched: true,
+                                        event: Some(ev),
+                                    },
+                                    None,
+                                );
+                            }
+                        }
                     }
                 }
             }
             let mut rx = ctx.event_tx.subscribe();
-            let deadline = tokio::time::sleep(Duration::from_millis(timeout_ms));
-            tokio::pin!(deadline);
             loop {
                 tokio::select! {
                     _ = &mut deadline => {
@@ -666,6 +913,30 @@ async fn dispatch_message(
             reason,
             timeout_s,
         } => {
+            if timeout_s == 0 || timeout_s > MAX_TAKEOVER_TIMEOUT_S {
+                return (
+                    ServerResponse::Error {
+                        error: WireError::new(
+                            ErrorCode::ErrInvalidAction,
+                            format!(
+                                "timeout_s ({timeout_s}) must be in 1..={MAX_TAKEOVER_TIMEOUT_S}"
+                            ),
+                        ),
+                    },
+                    None,
+                );
+            }
+            if ctx.takeover.lock().await.is_some() {
+                return (
+                    ServerResponse::Error {
+                        error: WireError::new(
+                            ErrorCode::ErrHumanControlActive,
+                            "another human takeover session is already active",
+                        ),
+                    },
+                    None,
+                );
+            }
             let session_id = format!("tk-{}", uuid::Uuid::new_v4().simple());
             let (tx, rx) = oneshot::channel();
             if ctx
@@ -760,6 +1031,8 @@ async fn dispatch_message(
                         }
                         ev = tk_rx.recv() => {
                             let Some(ev) = ev else {
+                                info!(session_id = %sid_bg, "takeover channel closed; cleaning up");
+                                finish_takeover(&ctx_bg, &sid_bg, "server_closed").await;
                                 break;
                             };
                             match ev {

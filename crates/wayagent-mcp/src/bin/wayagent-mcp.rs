@@ -3,7 +3,7 @@ use std::path::PathBuf;
 
 use anyhow::Result;
 use clap::{Parser, ValueEnum};
-use wayagent_mcp::mcp::{run_stdio, run_streamable_http};
+use wayagent_mcp::mcp::{run_stdio, run_streamable_http, HttpMcpConfig};
 use wayagent_mcp::WayagentClient;
 
 #[derive(Debug, Clone, ValueEnum)]
@@ -20,6 +20,15 @@ struct Args {
 
     #[arg(long, default_value = "127.0.0.1:8787")]
     bind: SocketAddr,
+
+    /// Bearer token required for Streamable HTTP requests (falls back to WAYAGENT_MCP_TOKEN env,
+    /// or generates an ephemeral 256-bit token printed to stderr on loopback).
+    #[arg(long)]
+    auth_token: Option<String>,
+
+    /// Allow binding Streamable HTTP to a non-loopback address (requires --auth-token).
+    #[arg(long, default_value_t = false)]
+    allow_remote: bool,
 
     #[arg(long)]
     socket: Option<PathBuf>,
@@ -42,6 +51,19 @@ async fn main() -> Result<()> {
 
     match args.transport {
         Transport::Stdio => run_stdio(client).await,
-        Transport::Http => run_streamable_http(client, args.bind).await,
+        Transport::Http => {
+            let auth_token = args
+                .auth_token
+                .or_else(|| std::env::var("WAYAGENT_MCP_TOKEN").ok());
+            run_streamable_http(
+                client,
+                HttpMcpConfig {
+                    bind: args.bind,
+                    auth_token,
+                    allow_remote: args.allow_remote,
+                },
+            )
+            .await
+        }
     }
 }

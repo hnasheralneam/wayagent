@@ -16,3 +16,6 @@ subtle.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 wayagent-proto.workspace = true
+
+[dev-dependencies]
+tokio-tungstenite.workspace = true

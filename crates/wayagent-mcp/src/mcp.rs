@@ -2,13 +2,17 @@ use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::sync::Arc;
 
-use anyhow::Result;
+use anyhow::{anyhow, Result};
 use axum::extract::State;
+use axum::http::{header, HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use axum::{Json, Router};
 use base64::Engine;
+use rand::RngCore;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use subtle::ConstantTimeEq;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tracing::info;
 use wayagent_proto::{
@@ -490,25 +494,245 @@ pub async fn run_stdio(client: WayagentClient) -> Result<()> {
     Ok(())
 }
 
-/// Run the MCP server over Streamable HTTP (`POST /mcp`).
-pub async fn run_streamable_http(client: WayagentClient, bind: SocketAddr) -> Result<()> {
-    let shared = Arc::new(client);
+#[derive(Debug, Clone)]
+pub struct HttpMcpConfig {
+    pub bind: SocketAddr,
+    pub auth_token: Option<String>,
+    pub allow_remote: bool,
+}
+
+struct HttpMcpState {
+    client: WayagentClient,
+    token_bytes: Vec<u8>,
+    bind_port: u16,
+    loopback_only: bool,
+}
+
+fn generate_256bit_token() -> String {
+    let mut bytes = [0u8; 32];
+    rand::rng().fill_bytes(&mut bytes);
+    let mut hex = String::with_capacity(64);
+    for b in bytes {
+        hex.push_str(&format!("{b:02x}"));
+    }
+    hex
+}
+
+fn is_valid_loopback_host(host_header: &str, expected_port: u16) -> bool {
+    let lower = host_header.trim().to_ascii_lowercase();
+    let allowed = [
+        format!("127.0.0.1:{expected_port}"),
+        format!("localhost:{expected_port}"),
+        format!("[::1]:{expected_port}"),
+    ];
+    if allowed.iter().any(|a| a == &lower) {
+        return true;
+    }
+    (expected_port == 80 || expected_port == 443)
+        && matches!(lower.as_str(), "127.0.0.1" | "localhost" | "[::1]")
+}
+
+fn is_loopback_origin(origin: &str) -> bool {
+    let lower = origin.trim().to_ascii_lowercase();
+    let rest = if let Some(r) = lower.strip_prefix("http://") {
+        r
+    } else if let Some(r) = lower.strip_prefix("https://") {
+        r
+    } else {
+        return false;
+    };
+    let host_port = rest.split('/').next().unwrap_or("");
+    let host = if let Some(stripped) = host_port.strip_prefix('[') {
+        stripped.split(']').next().unwrap_or("")
+    } else {
+        host_port.split(':').next().unwrap_or("")
+    };
+    matches!(host, "localhost" | "127.0.0.1" | "::1")
+}
+
+/// Run the MCP server over Streamable HTTP (`POST /mcp`) with Bearer auth and
+/// Host/Origin validation.
+pub async fn run_streamable_http(client: WayagentClient, cfg: HttpMcpConfig) -> Result<()> {
+    let loopback_only = cfg.bind.ip().is_loopback();
+    if !loopback_only {
+        if !cfg.allow_remote {
+            return Err(anyhow!(
+                "refusing to bind Streamable HTTP MCP on non-loopback address {} without --allow-remote",
+                cfg.bind
+            ));
+        }
+        if cfg
+            .auth_token
+            .as_deref()
+            .map(|t| t.trim().is_empty())
+            .unwrap_or(true)
+        {
+            return Err(anyhow!(
+                "--allow-remote requires an explicit non-empty --auth-token or WAYAGENT_MCP_TOKEN"
+            ));
+        }
+    }
+
+    let token = match cfg.auth_token.filter(|t| !t.trim().is_empty()) {
+        Some(t) => t,
+        None => {
+            let generated = generate_256bit_token();
+            eprintln!("wayagent-mcp HTTP bearer token: {generated}");
+            generated
+        }
+    };
+
+    let listener = tokio::net::TcpListener::bind(cfg.bind).await?;
+    let local_addr = listener.local_addr()?;
+    let shared = Arc::new(HttpMcpState {
+        client,
+        token_bytes: token.into_bytes(),
+        bind_port: local_addr.port(),
+        loopback_only,
+    });
     let app = Router::new()
         .route("/mcp", post(http_mcp_handler))
         .with_state(shared);
 
-    let listener = tokio::net::TcpListener::bind(bind).await?;
-    info!(%bind, "wayagent-mcp Streamable HTTP listening on /mcp");
+    info!(%local_addr, loopback_only, "wayagent-mcp Streamable HTTP listening on /mcp");
     axum::serve(listener, app).await?;
     Ok(())
 }
 
 async fn http_mcp_handler(
-    State(client): State<Arc<WayagentClient>>,
+    State(state): State<Arc<HttpMcpState>>,
+    headers: HeaderMap,
     Json(req): Json<JsonRpcRequest>,
-) -> Json<Value> {
-    match handle_jsonrpc(req, &client).await {
-        Some(resp) => Json(serde_json::to_value(resp).unwrap_or_else(|_| json!({}))),
-        None => Json(json!({})),
+) -> Response {
+    if state.loopback_only {
+        let Some(host) = headers.get(header::HOST).and_then(|v| v.to_str().ok()) else {
+            return (StatusCode::FORBIDDEN, "Missing Host header").into_response();
+        };
+        if !is_valid_loopback_host(host, state.bind_port) {
+            return (StatusCode::FORBIDDEN, "Forbidden Host header").into_response();
+        }
+        if let Some(origin) = headers.get(header::ORIGIN).and_then(|v| v.to_str().ok()) {
+            if !is_loopback_origin(origin) {
+                return (StatusCode::FORBIDDEN, "Forbidden Origin header").into_response();
+            }
+        }
+    }
+
+    let auth_ok = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "))
+        .map(|provided| {
+            let pb = provided.as_bytes();
+            pb.len() == state.token_bytes.len() && bool::from(pb.ct_eq(&state.token_bytes))
+        })
+        .unwrap_or(false);
+
+    if !auth_ok {
+        return (StatusCode::UNAUTHORIZED, "Unauthorized").into_response();
+    }
+
+    match handle_jsonrpc(req, &state.client).await {
+        Some(resp) => Json(serde_json::to_value(resp).unwrap_or_else(|_| json!({}))).into_response(),
+        None => Json(json!({})).into_response(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    async fn send_http_post(
+        addr: SocketAddr,
+        host: &str,
+        origin: Option<&str>,
+        auth: Option<&str>,
+        body: &str,
+    ) -> u16 {
+        let mut s = tokio::net::TcpStream::connect(addr).await.unwrap();
+        let mut req = format!(
+            "POST /mcp HTTP/1.1\r\nHost: {host}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n",
+            body.len()
+        );
+        if let Some(o) = origin {
+            req.push_str(&format!("Origin: {o}\r\n"));
+        }
+        if let Some(a) = auth {
+            req.push_str(&format!("Authorization: {a}\r\n"));
+        }
+        req.push_str("\r\n");
+        req.push_str(body);
+        s.write_all(req.as_bytes()).await.unwrap();
+        let mut resp = Vec::new();
+        s.read_to_end(&mut resp).await.unwrap();
+        String::from_utf8_lossy(&resp)
+            .lines()
+            .next()
+            .and_then(|l| l.split_whitespace().nth(1))
+            .and_then(|c| c.parse().ok())
+            .unwrap_or(0)
+    }
+
+    #[tokio::test]
+    async fn http_mcp_enforces_bearer_auth_and_host_origin() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let token = "test-secret-token-1234";
+        let state = Arc::new(HttpMcpState {
+            client: WayagentClient::new("/tmp/nonexistent-wayagent.sock"),
+            token_bytes: token.as_bytes().to_vec(),
+            bind_port: addr.port(),
+            loopback_only: true,
+        });
+        let app = Router::new()
+            .route("/mcp", post(http_mcp_handler))
+            .with_state(state);
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let body = r#"{"jsonrpc":"2.0","id":1,"method":"ping","params":{}}"#;
+        let good_host = format!("127.0.0.1:{}", addr.port());
+
+        // Missing auth -> 401
+        assert_eq!(send_http_post(addr, &good_host, None, None, body).await, 401);
+        // Wrong auth -> 401
+        assert_eq!(
+            send_http_post(addr, &good_host, None, Some("Bearer wrong"), body).await,
+            401
+        );
+        // Evil Host (DNS rebinding) -> 403
+        assert_eq!(
+            send_http_post(addr, "evil.example:8787", None, Some(&format!("Bearer {token}")), body)
+                .await,
+            403
+        );
+        // Evil Origin -> 403
+        assert_eq!(
+            send_http_post(
+                addr,
+                &good_host,
+                Some("https://evil.example"),
+                Some(&format!("Bearer {token}")),
+                body,
+            )
+            .await,
+            403
+        );
+        // Valid Host, loopback Origin, valid Bearer -> 200
+        assert_eq!(
+            send_http_post(
+                addr,
+                &good_host,
+                Some("http://localhost:3000"),
+                Some(&format!("Bearer {token}")),
+                body,
+            )
+            .await,
+            200
+        );
+
+        server.abort();
     }
 }

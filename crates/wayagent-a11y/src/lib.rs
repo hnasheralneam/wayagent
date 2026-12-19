@@ -15,6 +15,33 @@ use zbus::Connection;
 
 const MAX_DEPTH: usize = 24;
 const MAX_NODES: usize = 1000;
+const MAX_VISITED_NODES: usize = 4000;
+
+struct CrawlState {
+    emitted: usize,
+    visited: usize,
+    next_seq: usize,
+    existing_ids: HashMap<(String, String), String>,
+    seen_ids: HashMap<(String, String), String>,
+    refs: HashMap<(String, String), ResolvedRef>,
+}
+
+impl CrawlState {
+    fn alloc_ref_id(&mut self, bus_name: &str, object_path: &str) -> String {
+        let key = (bus_name.to_string(), object_path.to_string());
+        if let Some(existing) = self.seen_ids.get(&key) {
+            return existing.clone();
+        }
+        let ref_id = if let Some(prev) = self.existing_ids.get(&key) {
+            prev.clone()
+        } else {
+            self.next_seq += 1;
+            format!("r{}", self.next_seq)
+        };
+        self.seen_ids.insert(key, ref_id.clone());
+        ref_id
+    }
+}
 
 #[derive(Debug, Clone)]
 pub struct ResolvedRef {
@@ -37,6 +64,8 @@ pub struct A11yBridge {
     conn: Connection,
     locked_pids: Arc<RwLock<HashSet<u32>>>,
     ref_table: Arc<RwLock<HashMap<(String, String), ResolvedRef>>>,
+    identity_to_ref: Arc<RwLock<HashMap<(String, String, String), String>>>,
+    next_ref_seq: Arc<RwLock<HashMap<String, usize>>>,
     last_hashes: Arc<RwLock<HashMap<String, String>>>,
 }
 
@@ -52,6 +81,8 @@ impl A11yBridge {
             conn,
             locked_pids: Arc::new(RwLock::new(HashSet::new())),
             ref_table: Arc::new(RwLock::new(HashMap::new())),
+            identity_to_ref: Arc::new(RwLock::new(HashMap::new())),
+            next_ref_seq: Arc::new(RwLock::new(HashMap::new())),
             last_hashes: Arc::new(RwLock::new(HashMap::new())),
         })
     }
@@ -113,8 +144,30 @@ impl A11yBridge {
             }
         }
 
-        let mut counter = 0usize;
-        let mut new_refs: HashMap<(String, String), ResolvedRef> = HashMap::new();
+        let existing_ids: HashMap<(String, String), String> = {
+            let map = self.identity_to_ref.read().await;
+            map.iter()
+                .filter(|((wid, _, _), _)| wid == window_id)
+                .map(|((_, bus, path), rid)| ((bus.clone(), path.clone()), rid.clone()))
+                .collect()
+        };
+        let next_seq = self
+            .next_ref_seq
+            .read()
+            .await
+            .get(window_id)
+            .copied()
+            .unwrap_or(0);
+
+        let mut crawl = CrawlState {
+            emitted: 0,
+            visited: 0,
+            next_seq,
+            existing_ids,
+            seen_ids: HashMap::new(),
+            refs: HashMap::new(),
+        };
+
         let nodes = if let Some((bus_name, obj_path)) = target_app {
             // If the application has multiple top-level frames/dialogs, match the one
             // corresponding to this window's title so refs and trees stay per-window.
@@ -123,6 +176,9 @@ impl A11yBridge {
                 .await;
             let mut all_nodes = Vec::new();
             for (r_bus, r_path) in target_roots {
+                if crawl.emitted >= MAX_NODES || crawl.visited >= MAX_VISITED_NODES {
+                    break;
+                }
                 let mut sub = self
                     .walk_node(
                         window_id,
@@ -131,8 +187,7 @@ impl A11yBridge {
                         &r_path,
                         0,
                         include_bboxes,
-                        &mut counter,
-                        &mut new_refs,
+                        &mut crawl,
                     )
                     .await;
                 all_nodes.append(&mut sub);
@@ -142,16 +197,31 @@ impl A11yBridge {
             Vec::new()
         };
 
-        // Update ref table for this window
+        // Compute Blake3 structural hash including object identity, bbox, and actions
+        let mut hasher = blake3::Hasher::new();
+        hash_nodes(&nodes, window_id, &crawl.refs, &mut hasher);
+        let hash = hasher.finalize().to_hex().to_string();
+
+        // Update ref table and identity mappings for this window (monotonic, no stale reuse)
+        {
+            let mut seqs = self.next_ref_seq.write().await;
+            let entry = seqs.entry(window_id.to_string()).or_insert(0);
+            if crawl.next_seq > *entry {
+                *entry = crawl.next_seq;
+            }
+        }
+        {
+            let mut id_map = self.identity_to_ref.write().await;
+            id_map.retain(|(wid, _, _), _| wid != window_id);
+            for ((bus, path), rid) in crawl.seen_ids {
+                id_map.insert((window_id.to_string(), bus, path), rid);
+            }
+        }
         {
             let mut table = self.ref_table.write().await;
             table.retain(|(wid, _), _| wid != window_id);
-            table.extend(new_refs);
+            table.extend(crawl.refs);
         }
-
-        let mut hasher = blake3::Hasher::new();
-        hash_nodes(&nodes, &mut hasher);
-        let hash = hasher.finalize().to_hex().to_string();
 
         let changed = {
             let mut hashes = self.last_hashes.write().await;
@@ -173,7 +243,7 @@ impl A11yBridge {
             height,
             hash,
             compact_text: compact,
-            node_count: counter,
+            node_count: crawl.emitted,
             nodes,
         };
         Ok((tree, changed))
@@ -247,13 +317,14 @@ impl A11yBridge {
         object_path: &'a str,
         depth: usize,
         include_bboxes: bool,
-        counter: &'a mut usize,
-        refs: &'a mut HashMap<(String, String), ResolvedRef>,
+        crawl: &'a mut CrawlState,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Vec<A11yNode>> + Send + 'a>> {
         Box::pin(async move {
-            if depth > MAX_DEPTH || *counter >= MAX_NODES {
+            if depth > MAX_DEPTH || crawl.emitted >= MAX_NODES || crawl.visited >= MAX_VISITED_NODES
+            {
                 return Vec::new();
             }
+            crawl.visited += 1;
 
             let Ok(proxy) = AccessibleProxy::builder(&self.conn)
                 .destination(bus_name)
@@ -348,6 +419,9 @@ impl A11yBridge {
             // Recurse into children first
             let mut child_nodes = Vec::new();
             for ch in children_refs {
+                if crawl.emitted >= MAX_NODES || crawl.visited >= MAX_VISITED_NODES {
+                    break;
+                }
                 let child_bus = ch.name().map(|n| n.as_str()).unwrap_or(bus_name);
                 let mut sub = self
                     .walk_node(
@@ -357,29 +431,19 @@ impl A11yBridge {
                         ch.path().as_str(),
                         depth + 1,
                         include_bboxes,
-                        counter,
-                        refs,
+                        crawl,
                     )
                     .await;
                 child_nodes.append(&mut sub);
             }
 
-            // Prune anonymous layout containers
-            let is_layout_box = matches!(
-                role,
-                Role::Application
-                    | Role::Panel
-                    | Role::Filler
-                    | Role::Section
-                    | Role::Grouping
-                    | Role::ScrollPane
-                    | Role::Viewport
-                    | Role::Frame
-                    | Role::Window
-                    | Role::Unknown
-            );
-            if is_layout_box && name.trim().is_empty() && actions.is_empty() && value_len.is_none()
-            {
+            // Prune anonymous layout containers (unless they carry meaningful interactive/focus state)
+            if should_prune_layout_box(role, &name, &actions, value_len, &states) {
+                return child_nodes;
+            }
+
+            // Re-check emitted cap on unwind so ancestors never exceed MAX_NODES
+            if crawl.emitted >= MAX_NODES {
                 return child_nodes;
             }
 
@@ -422,9 +486,9 @@ impl A11yBridge {
                 None
             };
 
-            *counter += 1;
-            let ref_id = format!("r{}", *counter);
-            refs.insert(
+            crawl.emitted += 1;
+            let ref_id = crawl.alloc_ref_id(bus_name, object_path);
+            crawl.refs.insert(
                 (window_id.to_string(), ref_id.clone()),
                 ResolvedRef {
                     window_id: window_id.to_string(),
@@ -561,8 +625,55 @@ fn role_to_snake(role: Role) -> String {
     out
 }
 
-fn hash_nodes(nodes: &[A11yNode], hasher: &mut blake3::Hasher) {
+fn should_prune_layout_box(
+    role: Role,
+    name: &str,
+    actions: &[String],
+    value_len: Option<usize>,
+    states: &[String],
+) -> bool {
+    let is_layout_box = matches!(
+        role,
+        Role::Application
+            | Role::Panel
+            | Role::Filler
+            | Role::Section
+            | Role::Grouping
+            | Role::ScrollPane
+            | Role::Viewport
+            | Role::Frame
+            | Role::Window
+            | Role::Unknown
+    );
+    let has_meaningful_state = states.iter().any(|s| {
+        matches!(
+            s.as_str(),
+            "focused" | "selected" | "checked" | "editable" | "expanded"
+        )
+    });
+    is_layout_box
+        && name.trim().is_empty()
+        && actions.is_empty()
+        && value_len.is_none()
+        && !has_meaningful_state
+}
+
+fn hash_nodes(
+    nodes: &[A11yNode],
+    window_id: &str,
+    refs: &HashMap<(String, String), ResolvedRef>,
+    hasher: &mut blake3::Hasher,
+) {
     for n in nodes {
+        hasher.update(n.ref_id.as_bytes());
+        hasher.update(b"\0");
+        let resolved = refs.get(&(window_id.to_string(), n.ref_id.clone()));
+        if let Some(r) = resolved {
+            hasher.update(r.bus_name.as_bytes());
+            hasher.update(b"\0");
+            hasher.update(r.object_path.as_bytes());
+            hasher.update(b"\0");
+        }
         hasher.update(n.role.as_bytes());
         hasher.update(b"\0");
         hasher.update(n.name.as_bytes());
@@ -571,12 +682,25 @@ fn hash_nodes(nodes: &[A11yNode], hasher: &mut blake3::Hasher) {
             hasher.update(st.as_bytes());
             hasher.update(b",");
         }
+        hasher.update(b"\0");
+        for act in &n.actions {
+            hasher.update(act.as_bytes());
+            hasher.update(b",");
+        }
+        hasher.update(b"\0");
         if let Some(len) = n.value_len {
             hasher.update(b"len=");
             hasher.update(&len.to_le_bytes());
         }
+        if let Some(b) = n.bbox.or_else(|| resolved.and_then(|r| r.bbox)) {
+            hasher.update(b"bbox=");
+            hasher.update(&b.x.to_le_bytes());
+            hasher.update(&b.y.to_le_bytes());
+            hasher.update(&b.width.to_le_bytes());
+            hasher.update(&b.height.to_le_bytes());
+        }
         hasher.update(b"[");
-        hash_nodes(&n.children, hasher);
+        hash_nodes(&n.children, window_id, refs, hasher);
         hasher.update(b"]");
     }
 }
@@ -602,5 +726,124 @@ fn format_nodes(nodes: &[A11yNode], indent: usize, out: &mut String) {
         }
         out.push('\n');
         format_nodes(&n.children, indent + 1, out);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mk_node(ref_id: &str, name: &str, actions: Vec<&str>, bbox: Option<Rect>) -> A11yNode {
+        A11yNode {
+            ref_id: ref_id.into(),
+            role: "push_button".into(),
+            name: name.into(),
+            states: vec!["enabled".into()],
+            value_len: None,
+            bbox,
+            actions: actions.into_iter().map(String::from).collect(),
+            children: vec![],
+        }
+    }
+
+    fn mk_ref(path: &str, bbox: Option<Rect>) -> ResolvedRef {
+        ResolvedRef {
+            window_id: "w1".into(),
+            pid: 42,
+            bus_name: ":1.99".into(),
+            object_path: path.into(),
+            bbox,
+            actions: vec![],
+        }
+    }
+
+    fn compute_hash(nodes: &[A11yNode], refs: &HashMap<(String, String), ResolvedRef>) -> String {
+        let mut h = blake3::Hasher::new();
+        hash_nodes(nodes, "w1", refs, &mut h);
+        h.finalize().to_hex().to_string()
+    }
+
+    #[test]
+    fn hash_nodes_detects_identity_reorder_bbox_and_action_changes() {
+        let bbox_a = Some(Rect { x: 10, y: 10, width: 50, height: 20 });
+        let bbox_b = Some(Rect { x: 20, y: 10, width: 50, height: 20 });
+
+        let n1 = mk_node("r1", "OK", vec!["click"], bbox_a);
+        let n2 = mk_node("r2", "OK", vec!["click"], bbox_a);
+        let mut refs = HashMap::new();
+        refs.insert(("w1".into(), "r1".into()), mk_ref("/obj/1", bbox_a));
+        refs.insert(("w1".into(), "r2".into()), mk_ref("/obj/2", bbox_a));
+
+        let h_orig = compute_hash(&[n1.clone(), n2.clone()], &refs);
+        // Swapping identical siblings must change the hash (A2)
+        let h_swapped = compute_hash(&[n2.clone(), n1.clone()], &refs);
+        assert_ne!(h_orig, h_swapped, "sibling reorder must change hash");
+
+        // Moving bbox only (even when node.bbox is None, resolved.bbox changes) must change hash (A3)
+        let n1_no_bbox = mk_node("r1", "OK", vec!["click"], None);
+        let mut refs_moved = refs.clone();
+        refs_moved.insert(("w1".into(), "r1".into()), mk_ref("/obj/1", bbox_b));
+        let h_before_move = compute_hash(&[n1_no_bbox.clone()], &refs);
+        let h_after_move = compute_hash(&[n1_no_bbox], &refs_moved);
+        assert_ne!(h_before_move, h_after_move, "bbox-only change must change hash");
+
+        // Changing actions only must change hash (A3)
+        let n1_alt_action = mk_node("r1", "OK", vec!["activate"], bbox_a);
+        let h_alt_action = compute_hash(&[n1_alt_action, n2], &refs);
+        assert_ne!(h_orig, h_alt_action, "action-only change must change hash");
+    }
+
+    #[test]
+    fn pruner_preserves_stateful_anonymous_containers() {
+        assert!(should_prune_layout_box(Role::Panel, "", &[], None, &[]));
+        assert!(should_prune_layout_box(
+            Role::Panel,
+            "",
+            &[],
+            None,
+            &["enabled".into()]
+        ));
+        assert!(!should_prune_layout_box(
+            Role::Panel,
+            "",
+            &[],
+            None,
+            &["enabled".into(), "focused".into()]
+        ));
+        assert!(!should_prune_layout_box(
+            Role::Grouping,
+            "",
+            &[],
+            None,
+            &["selected".into()]
+        ));
+    }
+
+    #[test]
+    fn crawl_state_allocates_stable_monotonic_refs() {
+        let mut c1 = CrawlState {
+            emitted: 0,
+            visited: 0,
+            next_seq: 0,
+            existing_ids: HashMap::new(),
+            seen_ids: HashMap::new(),
+            refs: HashMap::new(),
+        };
+        let a = c1.alloc_ref_id(":1.1", "/a");
+        let b = c1.alloc_ref_id(":1.1", "/b");
+        assert_eq!(a, "r1");
+        assert_eq!(b, "r2");
+
+        // Second crawl: /a vanished, /b stayed, /c appeared -> /b keeps r2, /c gets r3 (never reuses r1!)
+        let mut c2 = CrawlState {
+            emitted: 0,
+            visited: 0,
+            next_seq: c1.next_seq,
+            existing_ids: c1.seen_ids,
+            seen_ids: HashMap::new(),
+            refs: HashMap::new(),
+        };
+        assert_eq!(c2.alloc_ref_id(":1.1", "/b"), "r2");
+        assert_eq!(c2.alloc_ref_id(":1.1", "/c"), "r3");
     }
 }

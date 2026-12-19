@@ -1,6 +1,6 @@
 use std::fs;
 use std::io::{BufRead, BufReader};
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
@@ -42,20 +42,7 @@ pub struct IsolatedSession {
 
 impl IsolatedSession {
     pub async fn start(opts: SessionOptions) -> Result<Self> {
-        let (runtime_dir, runtime_dir_owned) = match opts.runtime_dir {
-            Some(dir) => {
-                fs::create_dir_all(&dir)?;
-                fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
-                (dir, false)
-            }
-            None => {
-                let suffix: u64 = rand::rng().random();
-                let dir = PathBuf::from(format!("/tmp/wayagent-{suffix:016x}"));
-                fs::create_dir_all(&dir)?;
-                fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
-                (dir, true)
-            }
-        };
+        let (runtime_dir, runtime_dir_owned) = prepare_runtime_dir(opts.runtime_dir)?;
 
         let (xdg_config_home, xdg_data_home) = match opts.profile_dir {
             Some(ref profile) => (profile.join("config"), profile.join("data")),
@@ -305,15 +292,127 @@ async fn enable_a11y_status(conn: &zbus::Connection) -> Result<()> {
     Ok(())
 }
 
+/// Create/validate a private 0700 runtime directory without following symlinks or
+/// accepting directories owned by another user.
+pub fn prepare_runtime_dir(explicit: Option<PathBuf>) -> Result<(PathBuf, bool)> {
+    match explicit {
+        Some(dir) => {
+            if let Ok(meta) = fs::symlink_metadata(&dir) {
+                if meta.file_type().is_symlink() {
+                    return Err(anyhow!(
+                        "refusing to use symlinked runtime dir {}",
+                        dir.display()
+                    ));
+                }
+                if !meta.is_dir() {
+                    return Err(anyhow!(
+                        "runtime dir path is not a directory: {}",
+                        dir.display()
+                    ));
+                }
+            } else {
+                fs::DirBuilder::new()
+                    .recursive(true)
+                    .mode(0o700)
+                    .create(&dir)
+                    .with_context(|| format!("create runtime dir {}", dir.display()))?;
+            }
+            verify_and_chmod_dir_nofollow(&dir)?;
+            Ok((dir, false))
+        }
+        None => {
+            for _ in 0..16 {
+                let suffix: u64 = rand::rng().random();
+                let dir = PathBuf::from(format!("/tmp/wayagent-{suffix:016x}"));
+                match fs::DirBuilder::new().mode(0o700).create(&dir) {
+                    Ok(()) => {
+                        verify_and_chmod_dir_nofollow(&dir)?;
+                        return Ok((dir, true));
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                    Err(e) => {
+                        return Err(e)
+                            .with_context(|| format!("create runtime dir {}", dir.display()))
+                    }
+                }
+            }
+            Err(anyhow!("failed to allocate unique runtime dir after retries"))
+        }
+    }
+}
+
+#[cfg(unix)]
+fn verify_and_chmod_dir_nofollow(dir: &Path) -> Result<()> {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+
+    let cpath = CString::new(dir.as_os_str().as_bytes())
+        .map_err(|_| anyhow!("runtime dir contains NUL byte: {}", dir.display()))?;
+    let fd = unsafe {
+        libc::open(
+            cpath.as_ptr(),
+            libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+        )
+    };
+    if fd < 0 {
+        let err = std::io::Error::last_os_error();
+        return Err(anyhow!(
+            "open runtime dir {} (O_NOFOLLOW|O_DIRECTORY): {err}",
+            dir.display()
+        ));
+    }
+
+    let res = (|| -> Result<()> {
+        let mut st: libc::stat = unsafe { std::mem::zeroed() };
+        if unsafe { libc::fstat(fd, &mut st) } != 0 {
+            return Err(std::io::Error::last_os_error()).context("fstat runtime dir");
+        }
+        if (st.st_mode & libc::S_IFMT) != libc::S_IFDIR {
+            return Err(anyhow!("runtime dir is not a directory: {}", dir.display()));
+        }
+        let euid = unsafe { libc::geteuid() };
+        if st.st_uid != euid {
+            return Err(anyhow!(
+                "runtime dir {} owned by uid {} (expected {})",
+                dir.display(),
+                st.st_uid,
+                euid
+            ));
+        }
+        if unsafe { libc::fchmod(fd, 0o700) } != 0 {
+            return Err(std::io::Error::last_os_error()).context("fchmod runtime dir 0700");
+        }
+        Ok(())
+    })();
+
+    unsafe {
+        libc::close(fd);
+    }
+    res
+}
+
 #[cfg(target_os = "linux")]
 pub fn configure_child_pdeathsig(cmd: &mut Command) {
     use std::os::unix::process::CommandExt;
+    let parent_pid = unsafe { libc::getpid() };
     unsafe {
-        cmd.pre_exec(|| {
+        cmd.pre_exec(move || {
             // Put child in its own process group so we can kill the entire tree cleanly.
-            let _ = libc::setpgid(0, 0);
+            if libc::setpgid(0, 0) != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
             // Ask kernel to SIGTERM this child if the parent dies unexpectedly.
-            libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM);
+            if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM) != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            // Guard against the fork-to-prctl parent-death race.
+            if libc::getppid() != parent_pid {
+                libc::raise(libc::SIGTERM);
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::BrokenPipe,
+                    "parent exited before exec",
+                ));
+            }
             Ok(())
         });
     }
@@ -322,27 +421,126 @@ pub fn configure_child_pdeathsig(cmd: &mut Command) {
 #[cfg(not(target_os = "linux"))]
 pub fn configure_child_pdeathsig(_cmd: &mut Command) {}
 
-fn terminate_process_group(child: &mut Child) {
+/// Terminate a process group (`-pgid`) with SIGTERM, waiting until both the direct child
+/// (if provided) and all descendants in the process group have exited, escalating to SIGKILL
+/// after a grace period.
+pub fn terminate_process_group_pid(pgid: u32, mut child: Option<&mut Child>) {
     #[cfg(target_os = "linux")]
     {
-        let pid = child.id() as libc::pid_t;
-        unsafe {
-            let _ = libc::kill(-pid, libc::SIGTERM);
+        let pgid = pgid as libc::pid_t;
+        if pgid <= 0 {
+            return;
         }
+        unsafe {
+            let _ = libc::kill(-pgid, libc::SIGTERM);
+        }
+        let mut child_reaped = child.is_none();
         for _ in 0..20 {
-            if let Ok(Some(_)) = child.try_wait() {
+            if !child_reaped {
+                if let Some(ref mut c) = child {
+                    if let Ok(Some(_)) = c.try_wait() {
+                        child_reaped = true;
+                    }
+                }
+            }
+            let group_alive = unsafe {
+                if libc::kill(-pgid, 0) == 0 {
+                    true
+                } else {
+                    std::io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH)
+                }
+            };
+            if child_reaped && !group_alive {
                 return;
             }
             std::thread::sleep(Duration::from_millis(25));
         }
         unsafe {
-            let _ = libc::kill(-pid, libc::SIGKILL);
+            let _ = libc::kill(-pgid, libc::SIGKILL);
         }
-        let _ = child.wait();
+        if !child_reaped {
+            if let Some(c) = child {
+                let _ = c.wait();
+            }
+        }
     }
     #[cfg(not(target_os = "linux"))]
     {
-        let _ = child.kill();
-        let _ = child.wait();
+        let _ = pgid;
+        if let Some(c) = child {
+            let _ = c.kill();
+            let _ = c.wait();
+        }
+    }
+}
+
+pub fn terminate_process_group(child: &mut Child) {
+    let pid = child.id();
+    terminate_process_group_pid(pid, Some(child));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn prepare_runtime_dir_rejects_symlink_without_chmod() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+
+        let base = PathBuf::from(format!("/tmp/wayagent-l5-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let target = base.join("target");
+        let link = base.join("link");
+        fs::create_dir_all(&target).unwrap();
+        fs::set_permissions(&target, fs::Permissions::from_mode(0o755)).unwrap();
+        symlink(&target, &link).unwrap();
+
+        let err = prepare_runtime_dir(Some(link.clone()));
+        assert!(err.is_err(), "symlinked runtime dir must be rejected");
+        let mode = fs::metadata(&target).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o755, "symlink target permissions must not be altered");
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn terminate_process_group_kills_sigterm_ignoring_grandchild() {
+        // Spawn a leader that spawns a SIGTERM-ignoring grandchild and exits immediately
+        // when the leader receives SIGTERM.
+        let mut cmd = Command::new("sh");
+        cmd.args([
+            "-c",
+            "trap 'exit 0' TERM; (trap '' TERM; exec sleep 60) & echo $!; wait",
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+        configure_child_pdeathsig(&mut cmd);
+
+        let mut child = cmd.spawn().expect("spawn sh");
+        let mut reader = BufReader::new(child.stdout.take().unwrap());
+        let mut pid_line = String::new();
+        reader.read_line(&mut pid_line).unwrap();
+        let grandchild_pid: libc::pid_t = pid_line.trim().parse().expect("grandchild pid");
+
+        // Give the grandchild a moment to install `trap '' TERM`
+        std::thread::sleep(Duration::from_millis(100));
+        terminate_process_group(&mut child);
+
+        // Grandchild must be dead (ESRCH) once init/subreaper reaps the SIGKILLed process.
+        let mut dead = false;
+        for _ in 0..50 {
+            if unsafe { libc::kill(grandchild_pid, 0) != 0 } {
+                dead = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(
+            dead,
+            "SIGTERM-ignoring grandchild must be killed by SIGKILL escalation"
+        );
     }
 }
