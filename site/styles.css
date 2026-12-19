@@ -7,7 +7,18 @@
   --code-bg: #e9e5da;
   --serif: "Newsreader", Georgia, serif;
   --mono: "IBM Plex Mono", ui-monospace, Menlo, monospace;
-  color-scheme: light;
+  color-scheme: light dark;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --paper: #201e1a;
+    --ink: #f3f0e8;
+    --muted: #b9b3a6;
+    --rule: #49453d;
+    --accent: #fb9b69;
+    --code-bg: #2b2823;
+  }
 }
 
 * { box-sizing: border-box; }

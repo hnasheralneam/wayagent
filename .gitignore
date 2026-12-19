@@ -8,3 +8,4 @@ __pycache__/
 benchmarks/smoke.json
 .env
 .env.*
+benchmarks/live.jsonl

@@ -305,3 +305,68 @@ fn phase1_and_2_headless_gtk4_render_locking_and_idle_cpu() {
         other => panic!("expected ERR_STALE_STATE, got {other:?}"),
     }
 }
+
+fn window_count(sock: &UnixStream) -> usize {
+    sock.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    let (result, _) = rpc(sock, &ClientMessage::GetState {
+        window_id: None,
+        include_bboxes: false,
+    });
+    match result {
+        ServerResponse::State { windows, .. } => windows.len(),
+        other => panic!("unexpected state response {other:?}"),
+    }
+}
+
+#[test]
+fn isolated_sessions_survive_application_exit() {
+    let a = TestDaemon::start("isolated-a");
+    let b = TestDaemon::start("isolated-b");
+    let first = a.connect();
+    let second = b.connect();
+    let (result, _) = rpc(&first, &ClientMessage::LaunchApp {
+        cmd: vec![fixture_bin().to_string_lossy().into_owned()],
+        env: BTreeMap::new(),
+    });
+    let ServerResponse::AppLaunched { pid } = result else {
+        panic!("fixture failed to launch");
+    };
+    for expected in [1, 0] {
+        if expected == 0 {
+            assert!(Command::new("kill").args(["-KILL", &pid.to_string()]).status().unwrap().success());
+        }
+        let start = Instant::now();
+        while window_count(&first) != expected {
+            assert!(start.elapsed() < Duration::from_secs(10));
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert_eq!(window_count(&second), 0);
+    }
+}
+
+#[test]
+fn restart_and_reconnect_under_load() {
+    for _ in 0..3 {
+        let start = Instant::now();
+        let daemon = TestDaemon::start("restart");
+        let sock = daemon.connect();
+        assert_eq!(window_count(&sock), 0);
+        eprintln!("Time to first state {:?}", start.elapsed());
+        let rss = || {
+            let status = std::fs::read_to_string(format!("/proc/{}/status", daemon.child.id())).unwrap();
+            status.lines().find_map(|line| line.strip_prefix("VmRSS:"))
+                .unwrap().split_whitespace().next().unwrap().parse::<u64>().unwrap()
+        };
+        let initial = rss();
+        for _ in 0..10 {
+            let peer = daemon.connect();
+            for _ in 0..50 {
+                assert_eq!(window_count(&peer), 0);
+            }
+        }
+        let end = rss();
+        eprintln!("RSS KiB {initial} to {end}");
+        assert!(end < initial + 32768, "growth exceeded 32 MiB over 500 state requests");
+        assert_eq!(window_count(&sock), 0);
+    }
+}

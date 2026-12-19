@@ -1,0 +1,22 @@
+:root {
+  --heat-pass: 34,126,99;
+  --heat-fail: #efd4c6;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --heat-pass: 101,187,158;
+    --heat-fail: #53352b;
+  }
+}
+.score, #filters {display:flex;flex-wrap:wrap;justify-content:space-between;gap:12px;font:14px var(--mono)}
+meter {appearance:none;width:100%;height:12px;margin:10px 0 20px;background:var(--rule);border:0}
+meter::-webkit-meter-bar {background:var(--rule);border:0;border-radius:0}
+meter::-webkit-meter-optimum-value {background:var(--accent)}
+meter::-moz-meter-bar {background:var(--accent)}
+#filters label {flex:1 1 200px;min-width:0}
+select {display:block;background:var(--paper);color:var(--ink);border:1px solid var(--rule);font:inherit;padding:8px;width:100%;margin-top:6px}
+button,summary {cursor:pointer;font:inherit;color:var(--accent);background:none;border:none;padding:0}
+td {white-space:nowrap}
+#heat td {padding:8px;text-align:center;border:2px solid var(--paper)}
+#heat th:first-child {position:sticky;left:0;background:var(--paper)}
+#count,#progress {font:14px/1.6 var(--mono)}

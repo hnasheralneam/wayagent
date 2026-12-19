@@ -1,0 +1,129 @@
+import csv
+import io
+import json
+import unittest
+import zipfile
+from subprocess import CompletedProcess
+from unittest.mock import patch
+
+from campaign import ROOT, key, matrix, tasks
+from PIL import Image
+from report import FIELDS, SITE, collect
+from run_ab_bench import grade_task, parse_opencode_json
+
+
+class Lab(unittest.TestCase):
+    def test_design(self):
+        from collections import Counter
+
+        self.assertEqual(len(set(t["id"] for t in tasks())), 32)
+        self.assertEqual(
+            list(Counter(t["category"] for t in tasks()).values()), [4] * 8
+        )
+        routes = json.loads((ROOT / "routes.json").read_text())
+        jobs = list(matrix(routes))
+        self.assertEqual(len({key(m) for t, m in jobs}), len(jobs))
+        for task, meta in jobs:
+            self.assertIn(
+                "/tmp/result",
+                task["prompt_" + meta["backend"]].format(out="/tmp/result"),
+            )
+            if meta["mode"] == "semantic":
+                self.assertEqual(meta["backend"], "wayagent")
+                self.assertNotIn(task["category"], ["Visual", "Applications"])
+
+    def test_graders(self):
+        import base64
+
+        png = io.BytesIO()
+        Image.new("RGB", (4, 4), "red").save(png, "PNG")
+        ods = io.BytesIO()
+        with zipfile.ZipFile(ods, "w") as archive:
+            archive.writestr(
+                "content.xml",
+                """<table-row xmlns="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:o="urn:oasis:names:tc:opendocument:xmlns:office:1.0"><cell o:value="15"/><cell o:value="27"/><cell o:value="42" o:formula="of:=SUM([.A1:.B1])"/></table-row>""",
+            )
+        samples = {
+            "png": png.getvalue(),
+            "ods": ods.getvalue(),
+            "rect": b'<svg xmlns="http://www.w3.org/2000/svg"><rect width="5" height="7"/></svg>',
+        }
+        for task in tasks():
+            with self.subTest(task=task["id"]):
+                target = "run_ab_bench.ssh_run"
+                good = task.get("expected_exact", json.dumps(task.get("expected_json")))
+                bad = "wrong"
+                if "artifact" in task:
+                    target = "campaign.ssh_run"
+                    good = base64.b64encode(samples[task["artifact"]]).decode()
+                    bad = "YWJj"
+                for data, expected in [(good, True), (bad, False), ("", False)]:
+                    with patch(
+                        target, return_value=CompletedProcess([], 0, stdout=data)
+                    ):
+                        self.assertEqual(grade_task(task, "/tmp/test")[0], expected)
+
+    def test_metrics(self):
+        ev = dict(
+            type="tool_use",
+            timestamp=200,
+            part=dict(
+                state=dict(
+                    status="completed",
+                    input=dict(
+                        code="desktop_state(); computer_screenshot(); computer_click()"
+                    ),
+                )
+            ),
+        )
+        result = parse_opencode_json('bad\n{"timestamp":100}\n' + json.dumps(ev))
+        self.assertEqual(
+            [
+                result[k]
+                for k in ("semantic", "coordinates", "screenshots", "first_tool_s")
+            ],
+            [1, 1, 1, 0.1],
+        )
+
+    def test_public_snapshot(self):
+        history = json.loads((ROOT / "ab_results_all.json").read_text())
+        data = json.loads((SITE / "results.json").read_text())
+        rows = data["rows"]
+        self.assertEqual(list(collect(history, [])), rows[: len(history)])
+        self.assertEqual(data["routes"], json.loads((ROOT / "routes.json").read_text()))
+        with (SITE / "results.csv").open() as f:
+            self.assertEqual(
+                list(csv.DictReader(f)),
+                [
+                    {k: str(v) if v is not None else "" for k, v in r.items()}
+                    for r in rows
+                ],
+            )
+        self.assertTrue(all(set(r) == set(FIELDS) for r in rows))
+        for b, n in [("regular", 6), ("wayagent", 23)]:
+            paired = [
+                r for r in rows if r["campaign"] == "Historical" and r["backend"] == b
+            ]
+            self.assertEqual(
+                (len(paired), sum(r["status"] == "pass" for r in paired)), (79, n)
+            )
+        live = rows[len(history) :]
+        self.assertEqual(len(set(map(key, live))), len(live))
+        self.assertTrue(
+            set(map(key, live)) <= {key(m) for t, m in matrix(data["routes"])}
+        )
+
+    def test_infrastructure_and_duplicates(self):
+        r = dict(
+            rep=1,
+            mode="paired",
+            model="m",
+            backend="wayagent",
+            task_id=tasks()[0]["id"],
+            status="pass",
+        )
+        self.assertEqual(
+            len(list(collect([], [dict(r, status="infrastructure"), r]))), 1
+        )
+        with self.assertRaises(ValueError):
+            list(collect([], [r, r]))

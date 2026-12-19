@@ -1,0 +1,201 @@
+"""Run from repository root. One serial worker per VM."""
+
+import base64
+import hashlib
+import io
+import json
+import os
+import subprocess
+import time
+import zipfile
+from pathlib import Path
+from xml.etree import ElementTree as ET
+
+from advanced import cases
+from run_ab_bench import run_single, ssh_run
+
+ROOT = Path(__file__).parent
+REMOTE = "/home/sysadmin/wayagent/benchmarks"
+LOG = ROOT / "live.jsonl"
+
+
+def tasks():
+    items = json.loads((ROOT / "tasks_ab.json").read_text())
+    for t, c in zip(
+        items,
+        [
+            "Basic",
+            "Basic",
+            "Forms",
+            "Visual",
+            "Recovery",
+            "Reasoning",
+            "Recovery",
+            "Workflow",
+        ],
+    ):
+        t["category"] = c
+    for i, (group, name, stages) in enumerate(cases, 9):
+        t = dict(
+            id=f"t{i}_{name}",
+            category=group,
+            difficulty="Advanced",
+            output_file="result.txt",
+            expected_exact=name + ":complete",
+        )
+        goal = f"Launch `python3 {REMOTE}/advanced.py {name} {{out}}`. Complete every instruction shown until Complete appears. The app records completion automatically."
+        if group == "Applications":
+            goal = (
+                stages[0][0]
+                + " to {out} using only the application's graphical interface."
+            )
+            del t["expected_exact"]
+            if name == "document":
+                t["expected_exact"] = "Project Atlas"
+            else:
+                t["artifact"] = stages[0][1]
+                t["output_file"] = "result." + (
+                    "svg" if name == "rectangle" else t["artifact"]
+                )
+        for backend, tip in [
+            (
+                "wayagent",
+                "Use desktop_state first, latest revision and refs where possible, replace prefilled fields, use grid snapshots for canvases, and wait for portal_request and respond for file dialogs.",
+            ),
+            (
+                "regular",
+                "Use screenshots and mouse or keyboard. Use Ctrl+L in file dialogs.",
+            ),
+        ]:
+            t["prompt_" + backend] = (
+                f"Use only {backend} desktop MCP tools. "
+                + goal
+                + " "
+                + tip
+                + " Do not run commands other than launching the requested app. Reply DONE."
+            )
+        items.append(t)
+    return items
+
+
+def validate(kind, data):
+    if kind == "rect":
+        return any(
+            float(r.get("width", "0")) > 0 and float(r.get("height", "0")) > 0
+            for r in ET.fromstring(data).iter("{http://www.w3.org/2000/svg}rect")
+        )
+    if kind == "png":
+        from PIL import Image
+
+        im = Image.open(io.BytesIO(data), formats=["PNG"])
+        return bool(im.convert("RGBA").getchannel("A").getbbox())
+    if kind == "ods":
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            if z.getinfo("content.xml").file_size > 5000000:
+                return False
+            row = next(
+                ET.fromstring(z.read("content.xml")).iter(
+                    "{urn:oasis:names:tc:opendocument:xmlns:table:1.0}table-row"
+                )
+            )
+            return [
+                c.get("{urn:oasis:names:tc:opendocument:xmlns:office:1.0}value")
+                for c in row[:3]
+            ] == ["15", "27", "42"] and any(
+                k.endswith("}formula") and "SUM" in v.upper() for k, v in row[2].items()
+            )
+    return False
+
+
+def grade_artifact(kind, path):
+    res = ssh_run(f"if test -f {path}; then head -c 8388608 {path} | base64; fi")
+    res.check_returncode()
+    try:
+        ok = validate(kind, base64.b64decode(res.stdout))
+    except (
+        ValueError,
+        ET.ParseError,
+        zipfile.BadZipFile,
+        KeyError,
+        StopIteration,
+        OSError,
+    ):
+        ok = False
+    return ok, "verified" if ok else "missing or invalid artifact"
+
+
+def matrix(routes):
+    for rep in range(1, 4):
+        for i, t in enumerate(tasks()):
+            for model, mode in sorted(routes.items(), key=lambda x: x[1]):
+                if mode == "paired":
+                    backends = ["wayagent", "regular"][:: 1 if (i + rep) % 2 else -1]
+                elif mode == "semantic" and t["category"] not in (
+                    "Visual",
+                    "Applications",
+                ):
+                    backends = ["wayagent"]
+                else:
+                    continue
+                for b in backends:
+                    yield (
+                        t,
+                        dict(
+                            model=model, backend=b, task_id=t["id"], rep=rep, mode=mode
+                        ),
+                    )
+
+
+def key(row):
+    return tuple(row[k] for k in ("model", "backend", "task_id", "rep"))
+
+
+def main():
+    import fcntl
+
+    routes = json.loads((ROOT / "routes.json").read_text())
+    with LOG.open("a+") as f:
+        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        f.seek(0)
+        old = [json.loads(line) for line in f]
+        done = {key(r) for r in old if r["status"] != "infrastructure"}
+        check = ssh_run(
+            f"set -e; cd {REMOTE}; for cmd in Xvfb openbox scrot xdotool mousepad libreoffice inkscape; do command -v $cmd >/dev/null; done; python3 -c 'import gi._gi_cairo'; sha256sum advanced.py ../target/debug/wayagentd ../target/debug/wayagent-mcp"
+        )
+        check.check_returncode()
+        assert (
+            check.stdout.split()[0]
+            == hashlib.sha256((ROOT / "advanced.py").read_bytes()).hexdigest()
+        )
+        version = hashlib.sha256(
+            check.stdout.encode() + (ROOT / "tasks_ab.json").read_bytes()
+        ).hexdigest()[:16]
+        if any(r["version"] != version for r in old):
+            raise RuntimeError("Archive previous campaign before changing fixtures")
+        failures = 0
+        for attempt in range(2):
+            for t, meta in matrix(routes):
+                if key(meta) in done:
+                    continue
+                limit = 240 if t["category"] == "Long horizon" else 90
+                print(meta, flush=True)
+                try:
+                    row = run_single(meta["backend"], meta["model"], t, limit, 81)
+                except (OSError, subprocess.SubprocessError, IndexError) as exc:
+                    row = dict(status="infrastructure", detail=type(exc).__name__)
+                row.update(meta, version=version, timeout_s=limit)
+                f.write(json.dumps(row) + "\n")
+                f.flush()
+                os.fsync(f.fileno())
+                if row["status"] != "infrastructure":
+                    done.add(key(meta))
+                    failures = 0
+                else:
+                    failures += 1
+                    if failures >= 6:
+                        raise RuntimeError("Six consecutive infrastructure errors")
+                time.sleep(2)
+
+
+if __name__ == "__main__":
+    main()

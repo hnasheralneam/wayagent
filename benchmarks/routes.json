@@ -1,0 +1,17 @@
+{
+  "litellm/qwen3.8-27b": "unlisted",
+  "litellm/inkling-2-mini": "unlisted",
+  "litellm/qwen3.8-flash-next": "semantic",
+  "litellm/k2": "unlisted",
+  "litellm/deepseek-flash": "semantic",
+  "litellm/qwen3.8-flash-next-alt": "tool probe failed",
+  "litellm/qwen4-35b-a3b": "paired",
+  "litellm/qwen4-35b-a3b-abliterated": "paired",
+  "litellm/mistral/zai-glm-5-3": "unlisted",
+  "litellm/mistral/zai-glm-5-3-flash": "unlisted",
+  "litellm/mistral/mistral-large-4": "unlisted",
+  "litellm/gpt-4o-mini": "unlisted",
+  "litellm/lfm3": "semantic",
+  "litellm/nanbeige-3b": "tool probe failed",
+  "litellm/nemochonk-nano": "semantic"
+}

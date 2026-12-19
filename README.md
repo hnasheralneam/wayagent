@@ -44,7 +44,7 @@ wayagent/
 │   └── wayagent-mcp/               # Thin 7-tool MCP server (`wayagent-mcp`) + `wayagent ctl` CLI
 ├── tests/
 │   └── fixtures/gtk4-fixture/      # Minimal Rust/GTK4 test app (Entry, Save portal, SIGUSR1 modal, canvas)
-└── benchmarks/                     # 5-tier benchmark app, regular Xvfb baseline MCP, runners & raw JSON results
+└── benchmarks/                     # 32-task desktop suite, regular Xvfb baseline MCP, runners & raw JSON results
 ```
 
 ---

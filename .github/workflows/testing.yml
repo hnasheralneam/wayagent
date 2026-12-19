@@ -1,0 +1,29 @@
+name: Desktop regression tests
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  headless:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y libpixman-1-dev libxkbcommon-dev libwayland-dev libinput-dev libudev-dev libseat-dev libgbm-dev libdrm-dev libegl-dev libgtk-4-dev dbus at-spi2-core fonts-dejavu-core
+          cargo build --manifest-path tests/fixtures/gtk4-fixture/Cargo.toml
+          env -u DISPLAY -u WAYLAND_DISPLAY cargo test --workspace -- --test-threads=1
+          sudo apt-get install -y python3-gi-cairo xvfb xauth xdotool mousepad dbus-x11
+          GDK_BACKEND=x11 xvfb-run -a dbus-run-session -- /usr/bin/python3 benchmarks/check_gtk.py
+  report:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          pip install pillow playwright
+          python -m playwright install --with-deps chromium
+          python -m unittest discover -s benchmarks -p test_lab.py
+          python benchmarks/check_site.py

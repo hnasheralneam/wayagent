@@ -102,10 +102,19 @@ fn fixture_bin() -> PathBuf {
 
 #[test]
 fn phase3_semantic_click_ref_and_portal_save_file() {
-    let out_file = PathBuf::from(format!("/tmp/wayagent-p3-{}.txt", std::process::id()));
+    portal_flow(false);
+}
+
+#[test]
+fn cancelled_portal_cannot_be_reused() {
+    portal_flow(true);
+}
+
+fn portal_flow(cancel: bool) {
+    let out_file = PathBuf::from(format!("/tmp/wayagent-p3-{cancel}-{}.txt", std::process::id()));
     let _ = std::fs::remove_file(&out_file);
 
-    let daemon = TestDaemon::start("p3");
+    let daemon = TestDaemon::start(if cancel { "cancel" } else { "p3" });
     let sock = daemon.connect();
     let sub_sock = daemon.connect();
 
@@ -202,6 +211,24 @@ fn phase3_semantic_click_ref_and_portal_save_file() {
         } => request_id,
         other => panic!("expected PortalRequest(SaveFile), got {other:?}"),
     };
+
+    if cancel {
+        let wait = ClientMessage::WaitFor {
+            condition: wayagent_proto::WaitCondition::PortalRequest,
+            timeout_ms: 100,
+        };
+        assert!(matches!(rpc(&sock, &wait), ServerResponse::WaitResult { matched: true, .. }));
+        let cancel = ClientMessage::RespondPortal { request_id: request_id.clone(), result: PortalReply::Cancel };
+        assert!(matches!(rpc(&sock, &cancel), ServerResponse::PortalResponded { .. }));
+        assert!(matches!(rpc(&sock, &wait), ServerResponse::WaitResult { matched: false, .. }));
+        let replay = ClientMessage::RespondPortal {
+            request_id,
+            result: PortalReply::Accept { paths: vec![out_file.to_string_lossy().into_owned()] },
+        };
+        assert!(matches!(rpc(&sock, &replay), ServerResponse::Error { error } if error.code == wayagent_proto::ErrorCode::ErrPortalNotFound));
+        assert!(!out_file.exists());
+        return;
+    }
 
     // Reply with target output file path
     let reply_resp = rpc(

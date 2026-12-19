@@ -130,6 +130,29 @@ async fn phase5_full_mcp_stdio_e2e() {
     let list = tools["result"]["tools"].as_array().expect("tools array");
     assert_eq!(list.len(), 7, "must expose exactly 7 MCP tools");
 
+    // A malformed request must not poison the next call on the same stream.
+    for tool in list {
+        assert_eq!(tool["inputSchema"]["type"], "object");
+    }
+    let unknown = send_rpc(&mut stdin, &mut stdout, 1001, "missing", json!({}));
+    assert_eq!(unknown["error"]["code"], -32601);
+    for (id, name, args) in [
+        (1002, "missing", json!({})),
+        (1003, "desktop_act", json!({"actions": []})),
+        (1004, "desktop_launch", json!({"cmd": 123})),
+        (1005, "desktop_wait", json!({"condition": {"condition": "bad"}})),
+        (1006, "desktop_portal_respond", json!({"paths": []})),
+    ] {
+        let rejected = call_tool(&mut stdin, &mut stdout, id, name, args);
+        assert_eq!(rejected["result"]["isError"], true, "{rejected}");
+        assert_eq!(rejected["id"], id);
+    }
+    for id in 1010..1110 {
+        let ping = send_rpc(&mut stdin, &mut stdout, id, "ping", json!({}));
+        assert_eq!(ping["id"], id);
+        assert_eq!(ping["result"], json!({}));
+    }
+
     // 2. desktop_launch
     let launched = call_tool(
         &mut stdin,

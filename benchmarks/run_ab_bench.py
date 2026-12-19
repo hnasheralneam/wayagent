@@ -4,6 +4,7 @@
 Tracks exact input/output/reasoning/cache tokens, LLM step count, tool calls, latency, and pass rate.
 """
 import argparse
+import uuid
 import json
 import os
 import re
@@ -34,7 +35,11 @@ def ssh_run(cmd: str, timeout: int = 30) -> subprocess.CompletedProcess:
 
 
 def grade_task(task: dict, out_file: str) -> tuple[bool, str]:
+    if task.get("artifact"):
+        from campaign import grade_artifact
+        return grade_artifact(task["artifact"],out_file)
     res = ssh_run(f"cat {out_file} 2>/dev/null || echo __MISSING__")
+    res.check_returncode()
     content = res.stdout.strip()
     if content == "__MISSING__":
         return False, "output file not created"
@@ -61,6 +66,8 @@ def parse_opencode_json(stdout: str) -> dict:
         "cache_read_tokens": 0,
         "total_tokens": 0,
     }
+    metrics.update(counter_version=2,screenshots=0,semantic=0,coordinates=0,stale=0,tool_errors=0,first_tool_s=None,provider_error=False)
+    start=None
     for line in stdout.splitlines():
         line = line.strip()
         if not line.startswith("{"):
@@ -70,7 +77,29 @@ def parse_opencode_json(stdout: str) -> dict:
         except Exception:
             continue
         t = ev.get("type")
+        if t=="error":
+            metrics["provider_error"]=True
+        if start is None:
+            start=ev.get("timestamp")
         if t == "tool_use":
+            part=ev.get("part",{})
+            tool=part.get("tool","")
+            state=part.get("state",{})
+            code=state.get("input",{}).get("code","")
+            metrics["screenshots"]+=len(re.findall(r"(?:desktop_snapshot|computer_screenshot)\b",code))
+            metrics["semantic"]+=len(re.findall(r"(?:desktop_state|ref_id)\b",code))
+            metrics["coordinates"]+=len(re.findall(r"(?:computer_click|computer_drag|click_xy)\b",code))
+            metrics["screenshots"]+=tool.endswith(("desktop_snapshot","computer_screenshot"))
+            metrics["semantic"]+=tool.endswith("desktop_state")
+            metrics["coordinates"]+=tool.endswith(("computer_click","computer_drag"))
+            for action in state.get("input",{}).get("actions",[]) or []:
+                if isinstance(action,dict):
+                    metrics["semantic"]+="ref_id" in action
+                    metrics["coordinates"]+="x" in action or "x1" in action
+            metrics["stale"]+="ERR_STALE_STATE" in str(state.get("output",""))
+            metrics["tool_errors"]+=state.get("status")=="error"
+            if start and metrics["first_tool_s"] is None and state.get("status")=="completed":
+                metrics["first_tool_s"]=(ev["timestamp"]-start)/1000
             metrics["tool_calls"] += 1
         elif t == "step_finish":
             metrics["steps"] += 1
@@ -88,8 +117,7 @@ def parse_opencode_json(stdout: str) -> dict:
 
 
 def run_single(backend: str, model: str, task: dict, timeout_s: int, disp_num: int) -> dict:
-    slug = re.sub(r"[^a-zA-Z0-9]+", "-", model.split("/")[-1]).strip("-")
-    run_id = f"ab-{backend}-{slug}-{task['id']}-{int(time.time() * 1000) % 100000}"
+    run_id = "ab-"+uuid.uuid4().hex
     rt_dir = f"/tmp/{run_id}"
     ext = Path(task["output_file"]).suffix
     out_file = f"/tmp/{run_id}-out{ext}"
@@ -187,6 +215,7 @@ def run_single(backend: str, model: str, task: dict, timeout_s: int, disp_num: i
             detail = f"TIMEOUT ({timeout_s}s); {detail}"
 
         return {
+            "status": "pass" if passed else "infrastructure" if metrics["provider_error"] or (not timed_out and proc.returncode) else "timeout" if timed_out else "fail",
             "backend": backend,
             "model": model,
             "task_id": task["id"],
@@ -201,7 +230,7 @@ def run_single(backend: str, model: str, task: dict, timeout_s: int, disp_num: i
         pid_str = " ".join(p for p in cleanup_pids if p.isdigit())
         ssh_run(
             f"kill -TERM {pid_str} 2>/dev/null || true; sleep 0.2; "
-            f"kill -KILL {pid_str} 2>/dev/null || true; rm -rf {rt_dir} {out_file}"
+            f"kill -KILL {pid_str} 2>/dev/null || true; rm -rf {rt_dir} {out_file} {out_file}.txt"
         )
 
 
