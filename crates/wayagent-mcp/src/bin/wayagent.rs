@@ -78,6 +78,23 @@ enum CtlCommand {
     },
 }
 
+fn parse_wait_condition(input: &str) -> Result<WaitCondition> {
+    const EXPECTED_SHAPE: &str =
+        "flat {\"condition\":\"portal_request\"} or nested {\"condition\":{\"condition\":\"portal_request\"}}";
+
+    let value: serde_json::Value = serde_json::from_str(input)
+        .map_err(|e| anyhow::anyhow!("invalid wait condition JSON: {e}"))?;
+    let condition = value
+        .get("condition")
+        .cloned()
+        .filter(|value| value.is_object())
+        .unwrap_or(value);
+
+    serde_json::from_value(condition).map_err(|e| {
+        anyhow::anyhow!("invalid wait condition; expected {EXPECTED_SHAPE}: {e}")
+    })
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
     let cli = Cli::parse();
@@ -144,7 +161,7 @@ async fn main() -> Result<()> {
             condition_json,
             timeout_ms,
         } => {
-            let condition: WaitCondition = serde_json::from_str(&condition_json)?;
+            let condition = parse_wait_condition(&condition_json)?;
             (
                 ClientMessage::WaitFor {
                     condition,
@@ -186,4 +203,26 @@ async fn main() -> Result<()> {
     }
     println!("{}", serde_json::to_string_pretty(&resp)?);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_wait_condition;
+    use wayagent_proto::WaitCondition;
+
+    #[test]
+    fn wait_condition_accepts_flat_shape() {
+        assert_eq!(
+            parse_wait_condition(r#"{"condition":"portal_request"}"#).unwrap(),
+            WaitCondition::PortalRequest
+        );
+    }
+
+    #[test]
+    fn wait_condition_accepts_nested_shape() {
+        assert_eq!(
+            parse_wait_condition(r#"{"condition":{"condition":"portal_request"}}"#).unwrap(),
+            WaitCondition::PortalRequest
+        );
+    }
 }

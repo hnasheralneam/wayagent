@@ -88,6 +88,13 @@ Modifiers: `"ctrl"`, `"alt"`, `"shift"`, `"super"`. Common keysyms: `"Return"`, 
 { "condition": { "condition": "human_takeover_completed", "session_id": "tk-..." }, "timeout_ms": 300000 }
 ```
 
+The CLI accepts either the flat condition object or the MCP nested envelope:
+```text
+wayagent ctl wait '{"condition":"portal_request"}'
+wayagent ctl wait '{"condition":{"condition":"portal_request"}}'
+```
+`desktop_wait` uses the nested envelope as its `condition` argument.
+
 > **Good to know**: `desktop_wait(portal_request)` immediately returns any already-pending portal request even if the app triggered the file dialog *before* you called `desktop_wait`. You will never miss a file dialog due to turn latency.
 
 ---
