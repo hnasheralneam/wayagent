@@ -173,6 +173,11 @@ pub enum CompositorCommand {
     CheckRev {
         reply: oneshot::Sender<u64>,
     },
+    CheckSettled {
+        window_id: String,
+        quiet_ms: u64,
+        reply: oneshot::Sender<Option<(u64, Option<Rect>)>>,
+    },
     BumpRevFromA11y {
         window_id: String,
         node_count: usize,
@@ -214,6 +219,7 @@ pub struct WayAgentState {
     pub space: Space<Window>,
     pub popups: PopupManager,
     pub renderer: PixmanRenderer,
+    pub _default_output: Output,
 
     pub windows: BTreeMap<String, ManagedWindow>,
     pub next_window_idx: usize,
@@ -245,10 +251,45 @@ impl WayAgentState {
         let data_device_state = DataDeviceState::new::<Self>(&display_handle);
 
         let mut seat = seat_state.new_wl_seat(&display_handle, "wayagent-seat-0");
-        seat.add_keyboard(Default::default(), 200, 25)?;
+        seat.add_keyboard(
+            smithay::input::keyboard::XkbConfig {
+                layout: "us",
+                ..Default::default()
+            },
+            200,
+            25,
+        )?;
         seat.add_pointer();
 
         let renderer = PixmanRenderer::new()?;
+
+        // Advertise a default virtual wl_output at startup so clients that require
+        // a monitor before creating their first window (Chromium/Electron, GIMP, Krita)
+        // never see 0 outputs. Positioned at (-OUTPUT_STRIDE_X, 0) so it does not
+        // overlap per-window virtual outputs (0, 4096, 8192, ...).
+        let default_output = Output::new(
+            "wayagent-out-default".to_string(),
+            PhysicalProperties {
+                size: (338, 190).into(),
+                subpixel: Subpixel::None,
+                make: "WayAgent".into(),
+                model: "VirtualCanvas".into(),
+            },
+        );
+        let default_mode = Mode {
+            size: (DEFAULT_OUTPUT_WIDTH, DEFAULT_OUTPUT_HEIGHT).into(),
+            refresh: 30_000,
+        };
+        default_output.change_current_state(
+            Some(default_mode),
+            Some(Transform::Normal),
+            None,
+            Some(Point::from((-OUTPUT_STRIDE_X, 0))),
+        );
+        default_output.set_preferred(default_mode);
+        let _default_global = default_output.create_global::<Self>(&display_handle);
+        let mut space = Space::default();
+        space.map_output(&default_output, Point::from((-OUTPUT_STRIDE_X, 0)));
 
         Ok(Self {
             display_handle,
@@ -261,9 +302,10 @@ impl WayAgentState {
             seat_state,
             data_device_state,
             seat,
-            space: Space::default(),
+            space,
             popups: PopupManager::default(),
             renderer,
+            _default_output: default_output,
             windows: BTreeMap::new(),
             next_window_idx: 0,
             state_rev: 1,
@@ -557,12 +599,18 @@ impl WayAgentState {
                 actions,
                 reply,
             } => {
-                if matches!(self.control_mode, ControlMode::HumanTakeover { .. }) {
-                    let _ = reply.send(Err(WireError::new(
-                        ErrorCode::ErrHumanControlActive,
-                        "human takeover is active; agent seat is detached",
-                    )));
-                    return;
+                if let ControlMode::HumanTakeover {
+                    window_id: ref locked_wid,
+                    ..
+                } = self.control_mode
+                {
+                    if locked_wid == &window_id {
+                        let _ = reply.send(Err(WireError::new(
+                            ErrorCode::ErrHumanControlActive,
+                            "human takeover is active on this window; agent seat is detached",
+                        )));
+                        return;
+                    }
                 }
                 if expected_rev != self.state_rev {
                     let _ = reply.send(Err(WireError::stale_state(
@@ -603,6 +651,27 @@ impl WayAgentState {
             }
             CompositorCommand::CheckRev { reply } => {
                 let _ = reply.send(self.state_rev);
+            }
+            CompositorCommand::CheckSettled {
+                window_id,
+                quiet_ms,
+                reply,
+            } => {
+                let res = self.windows.get(&window_id).and_then(|w| {
+                    let elapsed_ms = w.last_meaningful_commit_at.elapsed().as_millis() as u64;
+                    if w.settled || elapsed_ms >= quiet_ms {
+                        let dirty = wayagent_vision::merge_and_pad_rects(
+                            &w.dirty_rects,
+                            16,
+                            w.width,
+                            w.height,
+                        );
+                        Some((self.state_rev, dirty))
+                    } else {
+                        None
+                    }
+                });
+                let _ = reply.send(res);
             }
             CompositorCommand::BumpRevFromA11y {
                 window_id,

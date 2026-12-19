@@ -13,6 +13,9 @@ This repository includes a reproducible 5-tier desktop automation benchmark suit
 | **T3** | `t3_multi_step_form` | `bench_app.py --mode form` | Switch to `"Config"` tab, check `"Strict Mode"`, select `"High"`, type `"ALPHA-99"`, export | Valid JSON `{"strict": true, "priority": "High", "token": "ALPHA-99"}` |
 | **T4** | `t4_canvas_som_grid` | `bench_app.py --mode canvas` | Zero-a11y `GtkDrawingArea` with Red/Green/Blue boxes; locate & click Green visually | Output file equals `"HIT:GREEN"` |
 | **T5** | `t5_race_modal_recovery` | `bench_app.py --mode chaos` | Click `"Start Check"` → handle async `"Security Check"` modal (`7492`) + `state_rev` bump → enter `"RECOVERED-OK"` → `"Submit & Save"` | Output file equals `"RECOVERED-OK:7492"` |
+| **T6** | `t6_dynamic_audit_filter` | `bench_app.py --mode audit` | Cross-tab ledger lookup: filter `[APPROVED]` rows, sum USD (`3`, `$900`), switch to `"Reconcile"`, reveal dynamic code (`AUD-8841`), fill 3 fields + sign-off, export | Valid JSON `{"approved_count": 3, "approved_total": 900, "audit_code": "AUD-8841", "signed_off": true}` |
+| **T7** | `t7_validation_error_recovery` | `bench_app.py --mode deploy` | Click `"Validate & Deploy"` → read runtime `"Validation Failed"` modal rules (`-prod`, port `>= 8443` + TLS) → dismiss, fix pre-filled fields, re-deploy | Valid JSON `{"service": "api-prod", "port": 8443, "region": "us-east", "tls": true}` |
+| **T8** | `t8_nested_workflow_chain` | `bench_app.py --mode chain` | 3-stage chained workflow: Modal 1 reversed digits (`4921` → `1294`), Modal 2 SLA checkbox override, read dynamic token (`CHAIN-77X`), finalize & save | Output file equals `"CHAIN-77X:1294:SLA_OK"` |
 
 ---
 
@@ -44,6 +47,28 @@ Fresh `opencode v2.4.4` sessions (`--standalone --archived --auto`, `bash`/`read
 | **T4** Canvas Grid | `mimo` | FAIL (65s) · 11 tools · 16,355 tok | FAIL (MISS) · 6 tools · 8,402 tok |
 | **T5** Modal Recovery | `deepseek` | **PASS** · **27.4 s** · 10 tools · **13,665 tok** | **PASS** · 54.0 s · 13 tools · 16,939 tok |
 | **T5** Modal Recovery | `mimo` | **PASS** · 54.2 s · 12 tools · **11,002 tok** | FAIL (65s) · 8 tools · 8,671 tok |
+
+### Expanded 14-Model & Hard-Task (T1–T8) Evaluation (179 Runs)
+
+Raw merged data: [`benchmarks/ab_results_all.json`](../benchmarks/ab_results_all.json). Includes 10 additional models from LiteLLM (`lfm3`, `nanbeige-3b`, `qwen4-35b-a3b`, `qwen4-35b-a3b-abliterated`, `qwen3.8-flash-next`, `deepseek-flash`) and OpenCode free tier (`big-pickle`, `flint-v1.1-free`, `hy4-flash-free`, `subq-savant-1.4-free`), plus the 3 hard human-level tasks (T6–T8).
+
+| Model | `wayagent` Score | `wayagent` Total Tokens | `wayagent` Avg Pass Time | Regular Score | Regular Total Tokens | Regular Avg Pass Time | Notes |
+| --- | :---: | :---: | :---: | :---: | :---: | :---: | --- |
+| **`litellm/qwen4-35b-a3b`** | **6 / 8 (75%)** | 102,809 | **33.9 s** | 3 / 8 (37.5%) | 98,293 | 59.8 s | Passed T1, T2, T3, T5, **T6**, **T7** on `wayagent` (2× pass rate, 1.76× faster) |
+| **`opencode/deepseek-v4.1-flash-free`** | **4 / 5 (80%)** | 87,936 | **23.8 s** | 3 / 5 (60%) | 71,624 | 45.4 s | Baseline T1–T5 |
+| **`opencode/mimo-v2.6-flash-free`** | **4 / 5 (80%)** | 51,896 | **44.3 s** | 0 / 5 (0%) | 53,107 | — | Baseline T1–T5 |
+| **`opencode/big-pickle`** | **4 / 8 (50%)** | 109,973 | **42.8 s** | 0 / 5 (0%) | 26,541 | — | 4/5 on T1–T5 (`wayagent`); rate-limited on T6–T8 |
+| **`litellm/deepseek-flash`** | **1 / 8 (12.5%)** | 33,211 | **12.3 s** | 0 / 5 (0%) | 7,582 | — | Passed T2 on `wayagent` (6,414 tok) |
+| **`litellm/qwen3.8-flash-next`** | **1 / 8 (12.5%)** | 67,506 | 60.4 s | 0 / 5 (0%) | 40,957 | — | Passed T1 on `wayagent` |
+| **`litellm/nanbeige-3b`** | **1 / 8 (12.5%)** | 940,786 | 65.0 s | 0 / 8 (0%) | 759,762 | — | Passed T2 on `wayagent` (96,269 tok) |
+| **`opencode/nemotron-3.5-super-vl-free`** | **1 / 5 (20%)** | 207,168 | 56.9 s | 0 / 5 (0%) | 188,963 | — | Baseline T1–T5 |
+| **`opencode/nemotron-3.5-lightning-free`** | **1 / 5 (20%)** | 239,806 | 65.0 s | 0 / 5 (0%) | 170,571 | — | Baseline T1–T5 |
+| **`litellm/lfm3`** | 0 / 8 (0%) | 145,953 | — | 0 / 8 (0%) | 141,025 | — | Timed out on all 8 tasks |
+| **`litellm/qwen4-35b-a3b-abliterated`** | 0 / 8 (0%) | 50,732 | — | 0 / 5 (0%) | 29,535 | — | Timed out on all tasks |
+| **`opencode/flint-v1.1-free`** | 0 / 8 (0%) | 9,570 | — | 0 / 5 (0%) | 0 | — | Free-tier API rate-limited |
+| **`opencode/hy4-flash-free`** | 0 / 8 (0%) | 0 | — | 0 / 5 (0%) | 0 | — | Free-tier API rate-limited |
+| **`opencode/subq-savant-1.4-free`** | 0 / 8 (0%) | 0 | — | 0 / 5 (0%) | 0 | — | Free-tier API rate-limited |
+| **Combined (14 Models, 179 Runs)** | **23 / 100 (23.0%)** | — | — | **6 / 79 (7.6%)** | — | — | **3.03× higher overall pass rate** |
 
 ---
 

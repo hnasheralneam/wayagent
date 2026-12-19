@@ -148,8 +148,32 @@ impl CompositorHandler for WayAgentState {
             }
         }
 
-        // Check popup commits
+        // Check popup commits and mark parent window dirty for rendering
         self.popups.commit(surface);
+        if let Some(popup) = self.popups.find_popup(surface) {
+            if let Ok(root_surface) = smithay::desktop::find_popup_root_surface(&popup) {
+                for managed in self.windows.values_mut() {
+                    if managed
+                        .window
+                        .toplevel()
+                        .map(|t| t.wl_surface() == &root_surface)
+                        .unwrap_or(false)
+                    {
+                        managed.needs_render = true;
+                        let r = wayagent_proto::Rect {
+                            x: 0,
+                            y: 0,
+                            width: managed.width,
+                            height: managed.height,
+                        };
+                        if managed.record_damage(r, now) {
+                            any_meaningful = true;
+                        }
+                        break;
+                    }
+                }
+            }
+        }
 
         if has_callbacks {
             self.pending_frame_callbacks += 1;
@@ -277,6 +301,9 @@ impl XdgShellHandler for WayAgentState {
     }
 
     fn popup_destroyed(&mut self, _surface: PopupSurface) {
+        for managed in self.windows.values_mut() {
+            managed.needs_render = true;
+        }
         let rev = self.bump_rev();
         let _ = self.event_tx.send(ServerEvent::PopupClosed {
             state_rev: rev,

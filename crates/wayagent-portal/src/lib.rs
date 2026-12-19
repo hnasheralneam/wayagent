@@ -84,7 +84,13 @@ impl PortalManager {
                         if p.starts_with("file://") {
                             p
                         } else {
-                            Url::from_file_path(Path::new(&p))
+                            let path = Path::new(&p);
+                            if let Some(parent) = path.parent() {
+                                if !parent.as_os_str().is_empty() && !parent.exists() {
+                                    let _ = std::fs::create_dir_all(parent);
+                                }
+                            }
+                            Url::from_file_path(path)
                                 .map(|u| u.to_string())
                                 .unwrap_or_else(|_| format!("file://{p}"))
                         }
@@ -95,7 +101,14 @@ impl PortalManager {
                 m.insert("uris".to_string(), Value::from(uris));
                 (0u32, m)
             }
-            PortalReply::Cancel => (1u32, HashMap::new()),
+            // GTK's portal response_cb does `g_variant_lookup(results, "uris", "^a&s", &uris)`
+            // and then iterates `uris` unguarded — a missing key means a NULL deref and SIGSEGV.
+            // Real xdg-desktop-portal always includes (empty) uris, even on cancel. Match that.
+            PortalReply::Cancel => {
+                let mut m = HashMap::new();
+                m.insert("uris".to_string(), Value::from(Vec::<String>::new()));
+                (1u32, m)
+            }
         };
 
         self.conn

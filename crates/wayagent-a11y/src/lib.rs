@@ -7,14 +7,14 @@ use atspi::proxy::action::ActionProxy;
 use atspi::proxy::component::ComponentProxy;
 use atspi::proxy::editable_text::EditableTextProxy;
 use atspi::proxy::text::TextProxy;
-use atspi::{CoordType, Role, State};
+use atspi::{CoordType, Interface, Role, State};
 use tokio::sync::RwLock;
 use tracing::{debug, info};
 use wayagent_proto::{A11yNode, A11yTree, Rect};
 use zbus::Connection;
 
-const MAX_DEPTH: usize = 16;
-const MAX_NODES: usize = 400;
+const MAX_DEPTH: usize = 24;
+const MAX_NODES: usize = 1000;
 
 #[derive(Debug, Clone)]
 pub struct ResolvedRef {
@@ -36,7 +36,7 @@ pub enum ClickRefOutcome {
 pub struct A11yBridge {
     conn: Connection,
     locked_pids: Arc<RwLock<HashSet<u32>>>,
-    ref_table: Arc<RwLock<HashMap<String, ResolvedRef>>>,
+    ref_table: Arc<RwLock<HashMap<(String, String), ResolvedRef>>>,
     last_hashes: Arc<RwLock<HashMap<String, String>>>,
 }
 
@@ -90,6 +90,7 @@ impl A11yBridge {
         let root = AccessibleProxy::builder(&self.conn)
             .destination("org.a11y.atspi.Registry")?
             .path("/org/a11y/atspi/accessible/root")?
+            .cache_properties(zbus::proxy::CacheProperties::No)
             .build()
             .await?;
 
@@ -113,19 +114,30 @@ impl A11yBridge {
         }
 
         let mut counter = 0usize;
-        let mut new_refs: HashMap<String, ResolvedRef> = HashMap::new();
+        let mut new_refs: HashMap<(String, String), ResolvedRef> = HashMap::new();
         let nodes = if let Some((bus_name, obj_path)) = target_app {
-            self.walk_node(
-                window_id,
-                pid,
-                &bus_name,
-                &obj_path,
-                0,
-                include_bboxes,
-                &mut counter,
-                &mut new_refs,
-            )
-            .await
+            // If the application has multiple top-level frames/dialogs, match the one
+            // corresponding to this window's title so refs and trees stay per-window.
+            let target_roots = self
+                .select_window_roots(&bus_name, &obj_path, title)
+                .await;
+            let mut all_nodes = Vec::new();
+            for (r_bus, r_path) in target_roots {
+                let mut sub = self
+                    .walk_node(
+                        window_id,
+                        pid,
+                        &r_bus,
+                        &r_path,
+                        0,
+                        include_bboxes,
+                        &mut counter,
+                        &mut new_refs,
+                    )
+                    .await;
+                all_nodes.append(&mut sub);
+            }
+            all_nodes
         } else {
             Vec::new()
         };
@@ -133,7 +145,7 @@ impl A11yBridge {
         // Update ref table for this window
         {
             let mut table = self.ref_table.write().await;
-            table.retain(|_, v| v.window_id != window_id);
+            table.retain(|(wid, _), _| wid != window_id);
             table.extend(new_refs);
         }
 
@@ -167,6 +179,65 @@ impl A11yBridge {
         Ok((tree, changed))
     }
 
+    /// Select the top-level AT-SPI frame(s) belonging to a specific window of an application.
+    async fn select_window_roots(
+        &self,
+        app_bus: &str,
+        app_path: &str,
+        title: &str,
+    ) -> Vec<(String, String)> {
+        let Ok(proxy) = AccessibleProxy::builder(&self.conn)
+            .destination(app_bus)
+            .and_then(|b| b.path(app_path))
+            .map(|b| b.cache_properties(zbus::proxy::CacheProperties::No).build())
+        else {
+            return vec![(app_bus.to_string(), app_path.to_string())];
+        };
+        let Ok(proxy) = proxy.await else {
+            return vec![(app_bus.to_string(), app_path.to_string())];
+        };
+
+        let children = proxy.get_children().await.unwrap_or_default();
+        if children.len() <= 1 || title.is_empty() {
+            return vec![(app_bus.to_string(), app_path.to_string())];
+        }
+
+        let mut exact_matches = Vec::new();
+        let mut partial_matches = Vec::new();
+        let title_lower = title.to_ascii_lowercase();
+
+        for ch in &children {
+            let child_bus = ch.name().map(|n| n.as_str()).unwrap_or(app_bus);
+            let child_path = ch.path().as_str();
+            if let Ok(Ok(cp)) = AccessibleProxy::builder(&self.conn)
+                .destination(child_bus)
+                .and_then(|b| b.path(child_path))
+                .map(|b| b.cache_properties(zbus::proxy::CacheProperties::No).build())
+                .map(|fut| Ok::<_, zbus::Error>(fut))
+            {
+                if let Ok(cp) = cp.await {
+                    let ch_name = cp.name().await.unwrap_or_default();
+                    if ch_name == title {
+                        exact_matches.push((child_bus.to_string(), child_path.to_string()));
+                    } else if !ch_name.is_empty()
+                        && (ch_name.to_ascii_lowercase().contains(&title_lower)
+                            || title_lower.contains(&ch_name.to_ascii_lowercase()))
+                    {
+                        partial_matches.push((child_bus.to_string(), child_path.to_string()));
+                    }
+                }
+            }
+        }
+
+        if !exact_matches.is_empty() {
+            exact_matches
+        } else if !partial_matches.is_empty() {
+            partial_matches
+        } else {
+            vec![(app_bus.to_string(), app_path.to_string())]
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn walk_node<'a>(
         &'a self,
@@ -177,7 +248,7 @@ impl A11yBridge {
         depth: usize,
         include_bboxes: bool,
         counter: &'a mut usize,
-        refs: &'a mut HashMap<String, ResolvedRef>,
+        refs: &'a mut HashMap<(String, String), ResolvedRef>,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Vec<A11yNode>> + Send + 'a>> {
         Box::pin(async move {
             if depth > MAX_DEPTH || *counter >= MAX_NODES {
@@ -187,7 +258,7 @@ impl A11yBridge {
             let Ok(proxy) = AccessibleProxy::builder(&self.conn)
                 .destination(bus_name)
                 .and_then(|b| b.path(object_path))
-                .map(|b| b.build())
+                .map(|b| b.cache_properties(zbus::proxy::CacheProperties::No).build())
             else {
                 return Vec::new();
             };
@@ -198,6 +269,7 @@ impl A11yBridge {
             let role = proxy.get_role().await.unwrap_or(Role::Invalid);
             let name = proxy.name().await.unwrap_or_default();
             let state_set = proxy.get_state().await.unwrap_or_default();
+            let interfaces = proxy.get_interfaces().await.unwrap_or_default();
             let children_refs = proxy.get_children().await.unwrap_or_default();
 
             let mut states = Vec::new();
@@ -214,19 +286,28 @@ impl A11yBridge {
                 }
             }
 
-            // Query actions if available
-            let actions: Vec<String> = if let Ok(act_builder) = ActionProxy::builder(&self.conn)
-                .destination(bus_name)
-                .and_then(|b| b.path(object_path))
-            {
-                if let Ok(act_proxy) = act_builder.build().await {
-                    act_proxy
-                        .get_actions()
+            // Query actions only when the accessible advertises org.a11y.atspi.Action
+            // (avoids ATK_IS_ACTION CRITICAL spam on GTK3 widgets).
+            let actions: Vec<String> = if interfaces.contains(Interface::Action) {
+                if let Ok(act_builder) = ActionProxy::builder(&self.conn)
+                    .destination(bus_name)
+                    .and_then(|b| b.path(object_path))
+                {
+                    if let Ok(act_proxy) = act_builder
+                        .cache_properties(zbus::proxy::CacheProperties::No)
+                        .build()
                         .await
-                        .unwrap_or_default()
-                        .into_iter()
-                        .map(|a| a.name)
-                        .collect()
+                    {
+                        act_proxy
+                            .get_actions()
+                            .await
+                            .unwrap_or_default()
+                            .into_iter()
+                            .map(|a| a.name)
+                            .collect()
+                    } else {
+                        Vec::new()
+                    }
                 } else {
                     Vec::new()
                 }
@@ -235,15 +316,24 @@ impl A11yBridge {
             };
 
             // Query text length (never leak password contents)
-            let value_len = if matches!(
-                role,
-                Role::Text | Role::Entry | Role::PasswordText | Role::DocumentText | Role::SpinButton
-            ) {
+            let value_len = if interfaces.contains(Interface::Text)
+                && matches!(
+                    role,
+                    Role::Text
+                        | Role::Entry
+                        | Role::PasswordText
+                        | Role::DocumentText
+                        | Role::SpinButton
+                ) {
                 if let Ok(tb) = TextProxy::builder(&self.conn)
                     .destination(bus_name)
                     .and_then(|b| b.path(object_path))
                 {
-                    if let Ok(tp) = tb.build().await {
+                    if let Ok(tp) = tb
+                        .cache_properties(zbus::proxy::CacheProperties::No)
+                        .build()
+                        .await
+                    {
                         tp.character_count().await.ok().map(|n| n.max(0) as usize)
                     } else {
                         None
@@ -294,20 +384,33 @@ impl A11yBridge {
             }
 
             // Query bounding box if requested or if node is interactive
-            let bbox = if include_bboxes || !actions.is_empty() || value_len.is_some() {
+            let bbox = if interfaces.contains(Interface::Component)
+                && (include_bboxes || !actions.is_empty() || value_len.is_some())
+            {
                 if let Ok(cb) = ComponentProxy::builder(&self.conn)
                     .destination(bus_name)
                     .and_then(|b| b.path(object_path))
                 {
-                    if let Ok(cp) = cb.build().await {
+                    if let Ok(cp) = cb
+                        .cache_properties(zbus::proxy::CacheProperties::No)
+                        .build()
+                        .await
+                    {
                         cp.get_extents(CoordType::Window)
                             .await
                             .ok()
-                            .map(|(x, y, w, h)| Rect {
-                                x,
-                                y,
-                                width: w,
-                                height: h,
+                            .and_then(|(x, y, w, h)| {
+                                // Filter out ATK's INT32_MIN sentinel and empty/negative extents.
+                                if x == i32::MIN || y == i32::MIN || w <= 0 || h <= 0 {
+                                    None
+                                } else {
+                                    Some(Rect {
+                                        x,
+                                        y,
+                                        width: w,
+                                        height: h,
+                                    })
+                                }
                             })
                     } else {
                         None
@@ -322,7 +425,7 @@ impl A11yBridge {
             *counter += 1;
             let ref_id = format!("r{}", *counter);
             refs.insert(
-                ref_id.clone(),
+                (window_id.to_string(), ref_id.clone()),
                 ResolvedRef {
                     window_id: window_id.to_string(),
                     pid,
@@ -346,15 +449,16 @@ impl A11yBridge {
         })
     }
 
-    /// Execute a semantic click (`Action::DoAction`) on `ref_id`, or return its bbox center for pointer fallback.
-    pub async fn click_ref(&self, ref_id: &str) -> Result<ClickRefOutcome> {
+    /// Execute a semantic click (`Action::DoAction`) on `ref_id` within `window_id`,
+    /// or return its bbox center for pointer fallback.
+    pub async fn click_ref(&self, window_id: &str, ref_id: &str) -> Result<ClickRefOutcome> {
         let resolved = self
             .ref_table
             .read()
             .await
-            .get(ref_id)
+            .get(&(window_id.to_string(), ref_id.to_string()))
             .cloned()
-            .ok_or_else(|| anyhow!("ref_id {ref_id} not found"))?;
+            .ok_or_else(|| anyhow!("ref_id {ref_id} not found in window {window_id}"))?;
 
         if self.is_pid_locked(resolved.pid).await {
             return Err(anyhow!("ref_id {ref_id} is behind privacy curtain"));
@@ -396,14 +500,14 @@ impl A11yBridge {
 
     /// Execute semantic text replacement via `EditableText::SetTextContents`.
     /// Returns `Ok(true)` if executed semantically, `Ok(false)` to fall back to compositor typing.
-    pub async fn type_text_ref(&self, ref_id: &str, text: &str) -> Result<bool> {
+    pub async fn type_text_ref(&self, window_id: &str, ref_id: &str, text: &str) -> Result<bool> {
         let resolved = self
             .ref_table
             .read()
             .await
-            .get(ref_id)
+            .get(&(window_id.to_string(), ref_id.to_string()))
             .cloned()
-            .ok_or_else(|| anyhow!("ref_id {ref_id} not found"))?;
+            .ok_or_else(|| anyhow!("ref_id {ref_id} not found in window {window_id}"))?;
 
         if self.is_pid_locked(resolved.pid).await {
             return Err(anyhow!("ref_id {ref_id} is behind privacy curtain"));
@@ -432,8 +536,12 @@ impl A11yBridge {
         Ok(false)
     }
 
-    pub async fn ref_bbox(&self, ref_id: &str) -> Option<Rect> {
-        self.ref_table.read().await.get(ref_id).and_then(|r| r.bbox)
+    pub async fn ref_bbox(&self, window_id: &str, ref_id: &str) -> Option<Rect> {
+        self.ref_table
+            .read()
+            .await
+            .get(&(window_id.to_string(), ref_id.to_string()))
+            .and_then(|r| r.bbox)
     }
 }
 
@@ -462,6 +570,10 @@ fn hash_nodes(nodes: &[A11yNode], hasher: &mut blake3::Hasher) {
         for st in &n.states {
             hasher.update(st.as_bytes());
             hasher.update(b",");
+        }
+        if let Some(len) = n.value_len {
+            hasher.update(b"len=");
+            hasher.update(&len.to_le_bytes());
         }
         hasher.update(b"[");
         hash_nodes(&n.children, hasher);

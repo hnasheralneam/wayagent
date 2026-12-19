@@ -37,6 +37,7 @@ pub struct IsolatedSession {
     runtime_dir_owned: bool,
     dbus_child: Option<Child>,
     atspi_child: Option<Child>,
+    registryd_child: Option<Child>,
 }
 
 impl IsolatedSession {
@@ -81,6 +82,7 @@ impl IsolatedSession {
             runtime_dir_owned,
             dbus_child: Some(dbus_child),
             atspi_child: None,
+            registryd_child: None,
         };
 
         // Verify D-Bus reachability via zbus
@@ -107,6 +109,22 @@ impl IsolatedSession {
                         if let Err(e) = enable_a11y_status(&conn).await {
                             warn!(error = %e, "could not set org.a11y.Status properties");
                         }
+                        // D-Bus activation of org.a11y.atspi.Registry relies on a systemd
+                        // user unit; where that is unavailable (containers, minimal installs)
+                        // every app silently fails to register and the a11y tree stays empty.
+                        // Spawn the registry daemon ourselves on the private session bus.
+                        match find_at_spi_registryd() {
+                            Some(bin) => match spawn_registryd(&bin, &session.env_config) {
+                                Ok(child) => {
+                                    info!(bin = %bin.display(), "spawned private at-spi2-registryd");
+                                    session.registryd_child = Some(child);
+                                }
+                                Err(e) => warn!(error = %e, "failed to spawn at-spi2-registryd"),
+                            },
+                            None => warn!(
+                                "at-spi2-registryd binary not found; relying on D-Bus activation"
+                            ),
+                        }
                     }
                     Err(e) => {
                         warn!(error = %e, "at-spi-bus-launcher did not advertise org.a11y.Bus in time");
@@ -129,6 +147,9 @@ impl IsolatedSession {
     }
 
     pub fn shutdown(&mut self) {
+        if let Some(mut child) = self.registryd_child.take() {
+            terminate_process_group(&mut child);
+        }
         if let Some(mut child) = self.atspi_child.take() {
             terminate_process_group(&mut child);
         }
@@ -212,6 +233,38 @@ fn spawn_at_spi(launcher_bin: &Path, cfg: &SessionEnvConfig) -> Result<Child> {
 
     configure_child_pdeathsig(&mut cmd);
     cmd.spawn().context("spawn at-spi-bus-launcher")
+}
+
+fn find_at_spi_registryd() -> Option<PathBuf> {
+    let candidates = [
+        "/usr/libexec/at-spi2-registryd",
+        "/usr/lib/at-spi2-core/at-spi2-registryd",
+        "/usr/lib/at-spi2-registryd",
+    ];
+    for path in candidates {
+        let p = PathBuf::from(path);
+        if p.exists() {
+            return Some(p);
+        }
+    }
+    None
+}
+
+fn spawn_registryd(bin: &Path, cfg: &SessionEnvConfig) -> Result<Child> {
+    let mut cmd = Command::new(bin);
+    cmd.env("XDG_RUNTIME_DIR", &cfg.xdg_runtime_dir)
+        .env("DBUS_SESSION_BUS_ADDRESS", &cfg.dbus_session_bus_address)
+        .env_remove("DISPLAY")
+        .env_remove("WAYLAND_DISPLAY")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    if let Some(addr) = &cfg.at_spi_bus_address {
+        cmd.env("AT_SPI_BUS_ADDRESS", addr);
+    }
+
+    configure_child_pdeathsig(&mut cmd);
+    cmd.spawn().context("spawn at-spi2-registryd")
 }
 
 async fn wait_for_atspi_address(conn: &zbus::Connection) -> Result<String> {

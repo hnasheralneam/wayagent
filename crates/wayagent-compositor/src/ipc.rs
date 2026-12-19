@@ -361,7 +361,7 @@ async fn dispatch_message(
                                 None,
                             );
                         };
-                        match a11y.click_ref(&ref_id).await {
+                        match a11y.click_ref(&window_id, &ref_id).await {
                             Ok(ClickRefOutcome::ExecutedSemantically) => {
                                 total_executed += 1;
                             }
@@ -406,7 +406,7 @@ async fn dispatch_message(
                         }
                         let mut done_semantically = false;
                         if let Some(ref a11y) = ctx.a11y {
-                            if let Ok(true) = a11y.type_text_ref(&ref_id, &text).await {
+                            if let Ok(true) = a11y.type_text_ref(&window_id, &ref_id, &text).await {
                                 done_semantically = true;
                                 total_executed += 1;
                                 if submit {
@@ -415,7 +415,7 @@ async fn dispatch_message(
                                         modifiers: vec![],
                                     });
                                 }
-                            } else if let Some(bbox) = a11y.ref_bbox(&ref_id).await {
+                            } else if let Some(bbox) = a11y.ref_bbox(&window_id, &ref_id).await {
                                 let (cx, cy) = bbox.center();
                                 current_chunk.push(Action::ClickPos {
                                     x: cx,
@@ -567,6 +567,36 @@ async fn dispatch_message(
             condition,
             timeout_ms,
         } => {
+            if let WaitCondition::Settled {
+                ref window_id,
+                quiet_ms,
+            } = condition
+            {
+                let (tx, rx) = oneshot::channel();
+                if ctx
+                    .cmd_tx
+                    .send(CompositorCommand::CheckSettled {
+                        window_id: window_id.clone(),
+                        quiet_ms: quiet_ms.unwrap_or(150),
+                        reply: tx,
+                    })
+                    .is_ok()
+                {
+                    if let Ok(Some((state_rev, dirty_rect))) = rx.await {
+                        return (
+                            ServerResponse::WaitResult {
+                                matched: true,
+                                event: Some(ServerEvent::SurfaceSettled {
+                                    state_rev,
+                                    window_id: window_id.clone(),
+                                    dirty_rect,
+                                }),
+                            },
+                            None,
+                        );
+                    }
+                }
+            }
             if matches!(condition, WaitCondition::PortalRequest) {
                 if let Some(ref portal) = ctx.portal {
                     if let Some(ev) = portal.first_pending_event().await {

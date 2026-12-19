@@ -34,7 +34,7 @@ enum CtlCommand {
         bboxes: bool,
     },
     Launch {
-        #[arg(required = true)]
+        #[arg(required = true, trailing_var_arg = true, allow_hyphen_values = true)]
         cmd: Vec<String>,
     },
     Snapshot {

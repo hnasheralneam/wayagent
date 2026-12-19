@@ -1,0 +1,161 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 1600" width="2400" height="3200">
+  <defs>
+    <pattern id="dotgrid" width="28" height="28" patternUnits="userSpaceOnUse">
+      <circle cx="14" cy="14" r="1.6" fill="#D4CFC4"/>
+    </pattern>
+  </defs>
+
+  <!-- Cream Paper Background + Dot Grid -->
+  <rect width="1200" height="1600" fill="#F4F1EA"/>
+  <rect width="1200" height="1600" fill="url(#dotgrid)"/>
+
+  <!-- 1. Top Eyebrow Badge -->
+  <g transform="translate(270, 74)">
+    <rect x="8" y="8" width="660" height="66" rx="14" fill="#111111"/>
+    <rect x="0" y="0" width="660" height="66" rx="14" fill="#FFE600" stroke="#111111" stroke-width="5"/>
+    <text x="330" y="42" text-anchor="middle" font-family="'DejaVu Sans Mono', 'JetBrains Mono', monospace" font-size="25" font-weight="800" fill="#111111" letter-spacing="2">RUST  •  WAYLAND  •  MCP  •  ZERO GPU</text>
+  </g>
+
+  <!-- 2. Hero Title Block -->
+  <text x="600" y="328" text-anchor="middle" font-family="'DejaVu Sans', 'Inter', 'Arial Black', sans-serif" font-size="168" font-weight="900" fill="#111111" letter-spacing="-4">wayagent</text>
+
+  <!-- Subheadline Banner -->
+  <rect x="76" y="380" width="1048" height="72" fill="#111111"/>
+  <text x="600" y="428" text-anchor="middle" font-family="'DejaVu Sans', 'Inter', sans-serif" font-size="33" font-weight="900" fill="#FFE600" letter-spacing="1.2">STOP BURNING TOKENS ON DESKTOP SCREENSHOTS.</text>
+
+  <!-- Descriptor -->
+  <text x="600" y="502" text-anchor="middle" font-family="'DejaVu Sans', 'Inter', sans-serif" font-size="27" font-weight="700" fill="#111111">The headless, AI-native Wayland compositor built for LLM agents.</text>
+
+  <!-- 3. Center Split Comparison -->
+  <!-- Left Card: OLD WAY -->
+  <g transform="translate(76, 560)">
+    <rect x="10" y="10" width="468" height="444" rx="18" fill="#111111"/>
+    <rect x="0" y="0" width="468" height="444" rx="18" fill="#FFFFFF" stroke="#111111" stroke-width="5"/>
+    <!-- Header bar -->
+    <path d="M 0 18 Q 0 0 18 0 L 450 0 Q 468 0 468 18 L 468 72 L 0 72 Z" fill="#FF5A5F" stroke="#111111" stroke-width="5"/>
+    <text x="234" y="46" text-anchor="middle" font-family="'DejaVu Sans', sans-serif" font-size="25" font-weight="900" fill="#111111" letter-spacing="0.5">OLD WAY: PIXEL LOOPS</text>
+
+    <!-- Frame 1: 1920x1080.png -->
+    <g transform="translate(64, 114)">
+      <rect x="0" y="0" width="340" height="126" rx="8" fill="#F8F7F4" stroke="#111111" stroke-width="4"/>
+      <line x1="0" y1="26" x2="340" y2="26" stroke="#111111" stroke-width="3"/>
+      <circle cx="18" cy="13" r="4" fill="#111111"/>
+      <circle cx="34" cy="13" r="4" fill="#111111"/>
+      <circle cx="50" cy="13" r="4" fill="#111111"/>
+      <!-- Red X strike behind label -->
+      <line x1="-10" y1="-8" x2="350" y2="134" stroke="#111111" stroke-width="11" stroke-linecap="round"/>
+      <line x1="-10" y1="-8" x2="350" y2="134" stroke="#FF5A5F" stroke-width="6" stroke-linecap="round"/>
+      <line x1="350" y1="-8" x2="-10" y2="134" stroke="#111111" stroke-width="11" stroke-linecap="round"/>
+      <line x1="350" y1="-8" x2="-10" y2="134" stroke="#FF5A5F" stroke-width="6" stroke-linecap="round"/>
+      <rect x="34" y="46" width="272" height="54" rx="8" fill="#FFFFFF" stroke="#111111" stroke-width="3"/>
+      <text x="170" y="82" text-anchor="middle" font-family="'DejaVu Sans Mono', monospace" font-size="25" font-weight="700" fill="#111111">1920x1080.png</text>
+    </g>
+
+    <!-- Frame 2: click(842, 319) -->
+    <g transform="translate(64, 276)">
+      <rect x="0" y="0" width="340" height="126" rx="8" fill="#F8F7F4" stroke="#111111" stroke-width="4"/>
+      <line x1="0" y1="26" x2="340" y2="26" stroke="#111111" stroke-width="3"/>
+      <circle cx="18" cy="13" r="4" fill="#111111"/>
+      <circle cx="34" cy="13" r="4" fill="#111111"/>
+      <circle cx="50" cy="13" r="4" fill="#111111"/>
+      <!-- Red X strike behind label -->
+      <line x1="-10" y1="-8" x2="350" y2="134" stroke="#111111" stroke-width="11" stroke-linecap="round"/>
+      <line x1="-10" y1="-8" x2="350" y2="134" stroke="#FF5A5F" stroke-width="6" stroke-linecap="round"/>
+      <line x1="350" y1="-8" x2="-10" y2="134" stroke="#111111" stroke-width="11" stroke-linecap="round"/>
+      <line x1="350" y1="-8" x2="-10" y2="134" stroke="#FF5A5F" stroke-width="6" stroke-linecap="round"/>
+      <rect x="30" y="46" width="280" height="54" rx="8" fill="#FFFFFF" stroke="#111111" stroke-width="3"/>
+      <text x="170" y="82" text-anchor="middle" font-family="'DejaVu Sans Mono', monospace" font-size="24" font-weight="700" fill="#111111">click(842, 319)</text>
+    </g>
+  </g>
+
+  <!-- Chunky Center Arrow -->
+  <g transform="translate(566, 762)">
+    <line x1="0" y1="24" x2="54" y2="24" stroke="#111111" stroke-width="10" stroke-linecap="round"/>
+    <polyline points="32,2 58,24 32,46" fill="none" stroke="#111111" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+
+  <!-- Right Card: WAYAGENT -->
+  <g transform="translate(656, 560)">
+    <rect x="10" y="10" width="468" height="444" rx="18" fill="#111111"/>
+    <rect x="0" y="0" width="468" height="444" rx="18" fill="#FFFFFF" stroke="#111111" stroke-width="5"/>
+    <!-- Header bar -->
+    <path d="M 0 18 Q 0 0 18 0 L 450 0 Q 468 0 468 18 L 468 72 L 0 72 Z" fill="#4ADE80" stroke="#111111" stroke-width="5"/>
+    <text x="234" y="46" text-anchor="middle" font-family="'DejaVu Sans', sans-serif" font-size="25" font-weight="900" fill="#111111" letter-spacing="0.5">WAYAGENT: SEMANTIC TREE</text>
+
+    <!-- Dark Terminal Box -->
+    <rect x="34" y="176" width="400" height="148" rx="12" fill="#111111"/>
+    <text x="58" y="236" font-family="'DejaVu Sans Mono', monospace" font-size="26" font-weight="700">
+      <tspan fill="#4ADE80">[r1]</tspan><tspan dx="12" fill="#FFFFFF">Button "Save"</tspan>
+    </text>
+    <text x="58" y="286" font-family="'DejaVu Sans Mono', monospace" font-size="26" font-weight="700">
+      <tspan fill="#4ADE80">[r2]</tspan><tspan dx="12" fill="#FFFFFF">Entry "Title"</tspan>
+    </text>
+
+    <!-- Tilted 0 VISION TOKENS Stamp -->
+    <g transform="translate(200, 396) rotate(-4.5)">
+      <rect x="7" y="7" width="290" height="62" rx="10" fill="#111111"/>
+      <rect x="0" y="0" width="290" height="62" rx="10" fill="#FFE600" stroke="#111111" stroke-width="5"/>
+      <text x="145" y="41" text-anchor="middle" font-family="'DejaVu Sans', sans-serif" font-size="24" font-weight="900" fill="#111111" letter-spacing="0.5">0 VISION TOKENS</text>
+    </g>
+  </g>
+
+  <!-- 4. Big Metrics Strip (3 Stat Cards) -->
+  <!-- Card 1: 3.0x -->
+  <g transform="translate(76, 1086)">
+    <rect x="10" y="10" width="328" height="222" rx="18" fill="#111111"/>
+    <rect x="0" y="0" width="328" height="222" rx="18" fill="#FFE600" stroke="#111111" stroke-width="5"/>
+    <text x="164" y="106" text-anchor="middle" font-family="'DejaVu Sans', sans-serif" font-size="88" font-weight="900" fill="#111111">3.0×</text>
+    <text x="164" y="154" text-anchor="middle" font-family="'DejaVu Sans', sans-serif" font-size="23" font-weight="900" fill="#111111">HIGHER PASS RATE</text>
+    <text x="164" y="190" text-anchor="middle" font-family="'DejaVu Sans Mono', monospace" font-size="18" font-weight="700" fill="#111111">14 models · 179 A/B runs</text>
+  </g>
+
+  <!-- Card 2: 2.2x -->
+  <g transform="translate(436, 1086)">
+    <rect x="10" y="10" width="328" height="222" rx="18" fill="#111111"/>
+    <rect x="0" y="0" width="328" height="222" rx="18" fill="#38BDF8" stroke="#111111" stroke-width="5"/>
+    <text x="164" y="106" text-anchor="middle" font-family="'DejaVu Sans', sans-serif" font-size="88" font-weight="900" fill="#111111">2.2×</text>
+    <text x="164" y="154" text-anchor="middle" font-family="'DejaVu Sans', sans-serif" font-size="22" font-weight="900" fill="#111111">FASTER ON HARD TASKS</text>
+    <text x="164" y="190" text-anchor="middle" font-family="'DejaVu Sans Mono', monospace" font-size="18" font-weight="700" fill="#111111">qwen4-35b: 6/8 vs 3/8</text>
+  </g>
+
+  <!-- Card 3: 71% -->
+  <g transform="translate(796, 1086)">
+    <rect x="10" y="10" width="328" height="222" rx="18" fill="#111111"/>
+    <rect x="0" y="0" width="328" height="222" rx="18" fill="#4ADE80" stroke="#111111" stroke-width="5"/>
+    <text x="164" y="106" text-anchor="middle" font-family="'DejaVu Sans', sans-serif" font-size="88" font-weight="900" fill="#111111">71%</text>
+    <text x="164" y="154" text-anchor="middle" font-family="'DejaVu Sans', sans-serif" font-size="23" font-weight="900" fill="#111111">FEWER TOKENS</text>
+    <text x="164" y="190" text-anchor="middle" font-family="'DejaVu Sans Mono', monospace" font-size="17" font-weight="700" fill="#111111">0 vision tok · 0% idle CPU</text>
+  </g>
+
+  <!-- 5. Bottom Feature Pills -->
+  <g transform="translate(76, 1368)">
+    <!-- Pill 1 -->
+    <rect x="7" y="7" width="234" height="62" rx="12" fill="#111111"/>
+    <rect x="0" y="0" width="234" height="62" rx="12" fill="#FFFFFF" stroke="#111111" stroke-width="4.5"/>
+    <text x="117" y="40" text-anchor="middle" font-family="'DejaVu Sans Mono', monospace" font-size="22" font-weight="800" fill="#111111">AT-SPI2 Tree</text>
+
+    <!-- Pill 2 -->
+    <g transform="translate(260, 0)">
+      <rect x="7" y="7" width="246" height="62" rx="12" fill="#111111"/>
+      <rect x="0" y="0" width="246" height="62" rx="12" fill="#FFFFFF" stroke="#111111" stroke-width="4.5"/>
+      <text x="123" y="40" text-anchor="middle" font-family="'DejaVu Sans Mono', monospace" font-size="22" font-weight="800" fill="#111111">D-Bus Portals</text>
+    </g>
+
+    <!-- Pill 3 -->
+    <g transform="translate(532, 0)">
+      <rect x="7" y="7" width="252" height="62" rx="12" fill="#111111"/>
+      <rect x="0" y="0" width="252" height="62" rx="12" fill="#FFFFFF" stroke="#111111" stroke-width="4.5"/>
+      <text x="126" y="40" text-anchor="middle" font-family="'DejaVu Sans Mono', monospace" font-size="22" font-weight="800" fill="#111111">state_rev Lock</text>
+    </g>
+
+    <!-- Pill 4 -->
+    <g transform="translate(810, 0)">
+      <rect x="7" y="7" width="238" height="62" rx="12" fill="#111111"/>
+      <rect x="0" y="0" width="238" height="62" rx="12" fill="#FFFFFF" stroke="#111111" stroke-width="4.5"/>
+      <text x="119" y="40" text-anchor="middle" font-family="'DejaVu Sans Mono', monospace" font-size="21" font-weight="800" fill="#111111">Privacy Curtain</text>
+    </g>
+  </g>
+
+  <!-- 6. Footer -->
+  <text x="600" y="1526" text-anchor="middle" font-family="'DejaVu Sans Mono', monospace" font-size="24" font-weight="800" fill="#111111" letter-spacing="1">OPEN SOURCE (MIT / APACHE-2.0)  •  14 MODELS BENCHMARKED</text>
+</svg>
