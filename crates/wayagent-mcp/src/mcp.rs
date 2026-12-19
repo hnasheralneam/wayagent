@@ -143,6 +143,17 @@ pub fn tool_definitions() -> Value {
                                 },
                                 {
                                     "type": "object",
+                                    "required": ["op", "x", "y", "dx", "dy"],
+                                    "properties": {
+                                        "op": { "const": "scroll" },
+                                        "x": { "type": "integer" },
+                                        "y": { "type": "integer" },
+                                        "dx": { "type": "number" },
+                                        "dy": { "type": "number" }
+                                    }
+                                },
+                                {
+                                    "type": "object",
                                     "required": ["op", "ms"],
                                     "properties": {
                                         "op": { "const": "wait_ms" },

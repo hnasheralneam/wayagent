@@ -623,9 +623,20 @@ async fn dispatch_message(
                                 Err(err) => return (ServerResponse::Error { error: err }, None),
                             }
                         }
+                        let Some(ref a11y) = ctx.a11y else {
+                            return (
+                                ServerResponse::Error {
+                                    error: WireError::new(
+                                        ErrorCode::ErrInternal,
+                                        "AT-SPI2 bridge unavailable",
+                                    ),
+                                },
+                                None,
+                            );
+                        };
                         let mut done_semantically = false;
-                        if let Some(ref a11y) = ctx.a11y {
-                            if let Ok(true) = a11y.type_text_ref(&window_id, &ref_id, &text).await {
+                        match a11y.type_text_ref(&window_id, &ref_id, &text).await {
+                            Ok(true) => {
                                 done_semantically = true;
                                 total_executed += 1;
                                 if submit {
@@ -634,13 +645,38 @@ async fn dispatch_message(
                                         modifiers: vec![],
                                     });
                                 }
-                            } else if let Some(bbox) = a11y.ref_bbox(&window_id, &ref_id).await {
+                            }
+                            Ok(false) => {
+                                let Some(bbox) = a11y.ref_bbox(&window_id, &ref_id).await else {
+                                    return (
+                                        ServerResponse::Error {
+                                            error: WireError::new(
+                                                ErrorCode::ErrRefNotFound,
+                                                format!(
+                                                    "ref_id {ref_id} supports no semantic text input and has no bbox"
+                                                ),
+                                            ),
+                                        },
+                                        None,
+                                    );
+                                };
                                 let (cx, cy) = bbox.center();
                                 current_chunk.push(Action::ClickPos {
                                     x: cx,
                                     y: cy,
                                     button: wayagent_proto::MouseButton::Left,
                                 });
+                            }
+                            Err(e) => {
+                                return (
+                                    ServerResponse::Error {
+                                        error: WireError::new(
+                                            ErrorCode::ErrRefNotFound,
+                                            e.to_string(),
+                                        ),
+                                    },
+                                    None,
+                                );
                             }
                         }
                         if !done_semantically {

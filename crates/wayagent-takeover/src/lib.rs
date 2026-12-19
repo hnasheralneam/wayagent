@@ -168,9 +168,16 @@ pub async fn spawn_takeover_server(
         info!(%addr, "wayagent-takeover server shut down");
     });
 
-    let encoded_reason = reason.replace(' ', "%20");
-    let url = format!("http://{addr}/?token={token}&reason={encoded_reason}");
-    let ws_url = format!("ws://{addr}/ws?token={token}");
+    let url = url::Url::parse_with_params(
+        &format!("http://{addr}/"),
+        &[("token", token.as_str()), ("reason", reason)],
+    )?
+    .to_string();
+    let ws_url = url::Url::parse_with_params(
+        &format!("ws://{addr}/ws"),
+        &[("token", token.as_str())],
+    )?
+    .to_string();
     info!(%addr, "wayagent-takeover server started");
 
     Ok(TakeoverServerHandle {

@@ -15,6 +15,7 @@ serde_json.workspace = true
 subtle.workspace = true
 tokio.workspace = true
 tracing.workspace = true
+url.workspace = true
 wayagent-proto.workspace = true
 
 [dev-dependencies]

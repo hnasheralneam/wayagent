@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -10,6 +10,7 @@ use smithay::backend::renderer::Offscreen;
 use smithay::desktop::{PopupManager, Space, Window};
 use smithay::input::{Seat, SeatState};
 use smithay::output::{Mode, Output, PhysicalProperties, Subpixel};
+use smithay::reexports::wayland_server::backend::{GlobalId, ObjectId};
 use smithay::reexports::wayland_server::DisplayHandle;
 use smithay::utils::{Buffer as BufferCoords, Point, Size, Transform};
 use smithay::wayland::compositor::{CompositorClientState, CompositorState};
@@ -60,6 +61,7 @@ pub struct ManagedWindow {
     pub index: usize,
     pub window: Window,
     pub output: Output,
+    pub output_global: GlobalId,
     pub offscreen: pixman::Image<'static, 'static>,
     pub damage_tracker: OutputDamageTracker,
     pub pid: u32,
@@ -222,6 +224,7 @@ pub struct WayAgentState {
     pub _default_output: Output,
 
     pub windows: BTreeMap<String, ManagedWindow>,
+    pub popup_ids: HashMap<ObjectId, String>,
     pub next_window_idx: usize,
     pub state_rev: u64,
     pub start_time: Instant,
@@ -229,10 +232,12 @@ pub struct WayAgentState {
     pub pending_frame_callbacks: usize,
     pub frame_timer_token: Option<RegistrationToken>,
     pub settle_timer_token: Option<RegistrationToken>,
+    pub paste_clear_timer_token: Option<RegistrationToken>,
 
     pub control_mode: ControlMode,
     pub event_tx: broadcast::Sender<ServerEvent>,
     pub clipboard_text: Option<String>,
+    pub pending_paste_text: Option<String>,
     pub serial_counter: u32,
 }
 
@@ -307,15 +312,18 @@ impl WayAgentState {
             renderer,
             _default_output: default_output,
             windows: BTreeMap::new(),
+            popup_ids: HashMap::new(),
             next_window_idx: 0,
             state_rev: 1,
             start_time: Instant::now(),
             pending_frame_callbacks: 0,
             frame_timer_token: None,
             settle_timer_token: None,
+            paste_clear_timer_token: None,
             control_mode: ControlMode::AgentControl,
             event_tx,
             clipboard_text: None,
+            pending_paste_text: None,
             serial_counter: 1,
         })
     }
@@ -395,7 +403,7 @@ impl WayAgentState {
         let loc = Point::from(((idx as i32) * OUTPUT_STRIDE_X, 0));
         output.change_current_state(Some(mode), Some(Transform::Normal), None, Some(loc));
         output.set_preferred(mode);
-        let _global = output.create_global::<Self>(&self.display_handle);
+        let output_global = output.create_global::<Self>(&self.display_handle);
 
         self.space.map_output(&output, loc);
         self.space.map_element(window.clone(), loc, false);
@@ -416,6 +424,7 @@ impl WayAgentState {
             index: idx,
             window,
             output,
+            output_global,
             offscreen,
             damage_tracker,
             pid,
@@ -486,10 +495,10 @@ impl WayAgentState {
                 |_, _| Some(managed.output.clone()),
             );
             // Check if surface still has pending frame callbacks after send_frame
-            if crate::handlers::surface_has_frame_callbacks(
-                managed.window.toplevel().unwrap().wl_surface(),
-            ) {
-                remaining_callbacks += 1;
+            if let Some(toplevel) = managed.window.toplevel() {
+                if crate::handlers::surface_has_frame_callbacks(toplevel.wl_surface()) {
+                    remaining_callbacks += 1;
+                }
             }
         }
         let _ = self.display_handle.flush_clients();
@@ -770,6 +779,7 @@ impl WayAgentState {
                 self.control_mode = ControlMode::AgentControl;
                 // Clear transient clipboard buffer on takeover exit
                 self.clipboard_text = None;
+                self.pending_paste_text = None;
                 smithay::wayland::selection::data_device::clear_data_device_selection(
                     &self.display_handle,
                     &self.seat,

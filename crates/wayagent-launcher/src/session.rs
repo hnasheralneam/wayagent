@@ -178,14 +178,34 @@ fn spawn_private_dbus(runtime_dir: &Path) -> Result<(Child, String)> {
         .stdout
         .take()
         .ok_or_else(|| anyhow!("missing dbus-daemon stdout"))?;
+
+    // Wait up to 5s for dbus-daemon to write its address so startup cannot block forever.
+    #[cfg(unix)]
+    {
+        use std::os::fd::AsRawFd;
+        let mut pfd = libc::pollfd {
+            fd: stdout.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        let ready = unsafe { libc::poll(&mut pfd, 1, 5000) };
+        if ready <= 0 {
+            terminate_process_group(&mut child);
+            return Err(anyhow!(
+                "timed out waiting for DBUS_SESSION_BUS_ADDRESS from dbus-daemon"
+            ));
+        }
+    }
+
     let mut reader = BufReader::new(stdout);
     let mut line = String::new();
-    reader
-        .read_line(&mut line)
-        .context("read DBUS_SESSION_BUS_ADDRESS from dbus-daemon")?;
+    if let Err(e) = reader.read_line(&mut line) {
+        terminate_process_group(&mut child);
+        return Err(e).context("read DBUS_SESSION_BUS_ADDRESS from dbus-daemon");
+    }
     let addr = line.trim().to_string();
     if addr.is_empty() {
-        let _ = child.kill();
+        terminate_process_group(&mut child);
         return Err(anyhow!("dbus-daemon printed empty address"));
     }
     Ok((child, addr))

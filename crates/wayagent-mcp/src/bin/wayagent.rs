@@ -2,9 +2,16 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use anyhow::Result;
-use clap::{Parser, Subcommand};
+use clap::{Parser, Subcommand, ValueEnum};
 use wayagent_mcp::WayagentClient;
 use wayagent_proto::{Action, ClientMessage, PortalReply, SnapshotRegion, WaitCondition};
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum CliSnapshotMode {
+    Full,
+    Dirty,
+    Grid,
+}
 
 #[derive(Debug, Parser)]
 #[command(name = "wayagent", about = "WayAgent CLI")]
@@ -39,8 +46,8 @@ enum CtlCommand {
     },
     Snapshot {
         window_id: String,
-        #[arg(long, default_value = "full")]
-        mode: String,
+        #[arg(long, value_enum, default_value_t = CliSnapshotMode::Full)]
+        mode: CliSnapshotMode,
         #[arg(long)]
         out: Option<PathBuf>,
     },
@@ -84,11 +91,17 @@ fn parse_wait_condition(input: &str) -> Result<WaitCondition> {
 
     let value: serde_json::Value = serde_json::from_str(input)
         .map_err(|e| anyhow::anyhow!("invalid wait condition JSON: {e}"))?;
-    let condition = value
-        .get("condition")
-        .cloned()
-        .filter(|value| value.is_object())
-        .unwrap_or(value);
+    let condition = match value.as_object() {
+        Some(obj) if obj.len() == 1 && obj.get("condition").is_some_and(|v| v.is_object()) => {
+            obj.get("condition").cloned().unwrap()
+        }
+        Some(obj) if obj.get("condition").is_some_and(|v| v.is_object()) => {
+            return Err(anyhow::anyhow!(
+                "invalid wait condition: unexpected sibling keys alongside nested 'condition' wrapper; expected {EXPECTED_SHAPE}"
+            ));
+        }
+        _ => value,
+    };
 
     serde_json::from_value(condition).map_err(|e| {
         anyhow::anyhow!("invalid wait condition; expected {EXPECTED_SHAPE}: {e}")
@@ -124,10 +137,10 @@ async fn main() -> Result<()> {
             mode,
             out,
         } => {
-            let (region, grid_overlay) = match mode.as_str() {
-                "dirty" => (SnapshotRegion::DirtyOnly, false),
-                "grid" => (SnapshotRegion::Full, true),
-                _ => (SnapshotRegion::Full, false),
+            let (region, grid_overlay) = match mode {
+                CliSnapshotMode::Dirty => (SnapshotRegion::DirtyOnly, false),
+                CliSnapshotMode::Grid => (SnapshotRegion::Full, true),
+                CliSnapshotMode::Full => (SnapshotRegion::Full, false),
             };
             (
                 ClientMessage::Snapshot {
@@ -223,6 +236,19 @@ mod tests {
         assert_eq!(
             parse_wait_condition(r#"{"condition":{"condition":"portal_request"}}"#).unwrap(),
             WaitCondition::PortalRequest
+        );
+    }
+
+    #[test]
+    fn wait_condition_rejects_invalid_and_extra_wrapper_keys() {
+        assert!(parse_wait_condition("not-json").is_err());
+        assert!(parse_wait_condition(r#"{"condition":"unknown_variant"}"#).is_err());
+        assert!(parse_wait_condition(r#"{"condition":"settled"}"#).is_err());
+        assert!(
+            parse_wait_condition(
+                r#"{"condition":{"condition":"portal_request"},"timeout_ms":5000}"#
+            )
+            .is_err()
         );
     }
 }

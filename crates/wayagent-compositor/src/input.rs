@@ -313,8 +313,21 @@ fn inject_text(state: &mut WayAgentState, app_id: &str, text: &str) {
 }
 
 fn inject_via_clipboard(state: &mut WayAgentState, app_id: &str, text: &str) {
-    let prev = state.clipboard_text.clone();
-    state.clipboard_text = Some(text.to_string());
+    // Serve the pasted payload from a dedicated transient buffer so we don't clobber
+    // `clipboard_text` or race with the client's asynchronous `send_selection` request.
+    state.pending_paste_text = Some(text.to_string());
+    if let Some(old_tok) = state.paste_clear_timer_token.take() {
+        state.loop_handle.remove(old_tok);
+    }
+    let timer = calloop::timer::Timer::from_duration(std::time::Duration::from_millis(500));
+    if let Ok(tok) = state.loop_handle.insert_source(timer, |_, _, st| {
+        st.pending_paste_text = None;
+        st.paste_clear_timer_token = None;
+        calloop::timer::TimeoutAction::Drop
+    }) {
+        state.paste_clear_timer_token = Some(tok);
+    }
+
     set_data_device_selection(
         &state.display_handle,
         &state.seat,
@@ -337,10 +350,6 @@ fn inject_via_clipboard(state: &mut WayAgentState, app_id: &str, text: &str) {
     };
     send_evdev_key_tap(state, KEY_V, &mods);
     let _ = state.display_handle.flush_clients();
-    // Restore previous clipboard content record (will take effect after next selection if needed)
-    if prev.is_some() {
-        state.clipboard_text = prev;
-    }
 }
 
 fn send_evdev_key_tap(state: &mut WayAgentState, evdev_code: u32, modifiers: &[Modifier]) {

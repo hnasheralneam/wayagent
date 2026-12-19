@@ -51,6 +51,14 @@ fn main() -> Result<()> {
         .thread_name("wayagent-tokio")
         .build()?;
 
+    // Register SIGINT/SIGTERM handlers early so signals during bootstrap are caught cleanly.
+    let (mut sigint, mut sigterm) = rt.block_on(async {
+        Ok::<_, std::io::Error>((
+            signal(SignalKind::interrupt())?,
+            signal(SignalKind::terminate())?,
+        ))
+    })?;
+
     let mut owned_session: Option<IsolatedSession> = None;
     let (runtime_dir, session_env) = if args.no_bootstrap {
         let dir = args
@@ -218,12 +226,6 @@ fn main() -> Result<()> {
 
     // Main calloop event loop (blocks cleanly with 0% CPU when idle!)
     let loop_signal = event_loop.get_signal();
-    let (mut sigint, mut sigterm) = rt.block_on(async {
-        Ok::<_, std::io::Error>((
-            signal(SignalKind::interrupt())?,
-            signal(SignalKind::terminate())?,
-        ))
-    })?;
     rt.spawn(async move {
         tokio::select! {
             _ = sigint.recv() => info!("received SIGINT; shutting down compositor"),
@@ -238,12 +240,15 @@ fn main() -> Result<()> {
     })?;
     info!("compositor event loop stopped");
 
+    let _ = std::fs::remove_file(&socket_path);
+    let _ = std::fs::remove_file(&wl_socket_path);
+
     if let Some(mut s) = owned_session {
         s.shutdown();
         info!("isolated session shut down");
     }
     // Launched apps receive SIGTERM via PR_SET_PDEATHSIG when this process exits.
-    // Do not wait for their spawn_blocking waiters during runtime teardown.
+    // Do not wait for background tasks during runtime teardown.
     rt.shutdown_background();
     Ok(())
 }

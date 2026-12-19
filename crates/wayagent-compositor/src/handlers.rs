@@ -144,6 +144,9 @@ impl CompositorHandler for WayAgentState {
 
                 if damage_rects.is_empty() {
                     managed.needs_render = true;
+                    managed.last_meaningful_commit_at = now;
+                    managed.settled = false;
+                    any_meaningful = true;
                 } else {
                     for r in &damage_rects {
                         if managed.record_damage(*r, now) {
@@ -272,6 +275,7 @@ impl XdgShellHandler for WayAgentState {
             if let Some(managed) = self.windows.remove(&wid) {
                 self.space.unmap_elem(&managed.window);
                 self.space.unmap_output(&managed.output);
+                self.display_handle.remove_global::<Self>(managed.output_global);
                 let rev = self.bump_rev();
                 if is_popup {
                     let _ = self.event_tx.send(ServerEvent::PopupClosed {
@@ -295,6 +299,9 @@ impl XdgShellHandler for WayAgentState {
         }
         let _ = surface.send_configure();
         let rev = self.bump_rev();
+        let popup_id = format!("popup-{rev}");
+        self.popup_ids
+            .insert(surface.wl_surface().id(), popup_id.clone());
         let parent_wid = surface
             .get_parent_surface()
             .and_then(|p| {
@@ -306,19 +313,23 @@ impl XdgShellHandler for WayAgentState {
             .unwrap_or_default();
         let _ = self.event_tx.send(ServerEvent::PopupOpened {
             state_rev: rev,
-            window_id: format!("popup-{rev}"),
+            window_id: popup_id,
             parent_window_id: parent_wid,
         });
     }
 
-    fn popup_destroyed(&mut self, _surface: PopupSurface) {
+    fn popup_destroyed(&mut self, surface: PopupSurface) {
         for managed in self.windows.values_mut() {
             managed.needs_render = true;
         }
         let rev = self.bump_rev();
+        let popup_id = self
+            .popup_ids
+            .remove(&surface.wl_surface().id())
+            .unwrap_or_else(|| format!("popup-{rev}"));
         let _ = self.event_tx.send(ServerEvent::PopupClosed {
             state_rev: rev,
-            window_id: format!("popup-{rev}"),
+            window_id: popup_id,
         });
     }
 
@@ -401,7 +412,11 @@ impl SelectionHandler for WayAgentState {
         _seat: Seat<Self>,
         _user_data: &Self::SelectionUserData,
     ) {
-        if let Some(ref text) = self.clipboard_text {
+        if let Some(text) = self
+            .pending_paste_text
+            .as_deref()
+            .or(self.clipboard_text.as_deref())
+        {
             let mut file = std::fs::File::from(fd);
             use std::io::Write;
             let _ = file.write_all(text.as_bytes());

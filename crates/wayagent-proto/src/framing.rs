@@ -164,7 +164,8 @@ pub mod memfd_ipc {
             | SealFlag::F_SEAL_GROW
             | SealFlag::F_SEAL_WRITE
             | SealFlag::F_SEAL_SEAL;
-        let _ = fcntl(fd.as_raw_fd(), FcntlArg::F_ADD_SEALS(seals));
+        fcntl(fd.as_raw_fd(), FcntlArg::F_ADD_SEALS(seals))
+            .map_err(|e| ProtocolError::Io(std::io::Error::from_raw_os_error(e as i32)))?;
         Ok(fd)
     }
 
