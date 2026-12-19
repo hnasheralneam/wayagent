@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Wayagent: An Agent-Native Wayland Compositor</title>
+  <meta name="description" content="A headless Wayland compositor in Rust that exposes accessibility trees to LLM agents instead of screenshots.">
+  <link rel="icon" type="image/svg+xml" href="./favicon.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Newsreader:opsz,wght@6..72,400;6..72,500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <header class="top">
+    <a href="./" class="wordmark">wayagent</a>
+    <nav aria-label="Primary">
+      <a href="#why">why</a>
+      <a href="#results">results</a>
+      <a href="#design">design</a>
+      <a href="#install">install</a>
+      <a href="https://github.com/hnasheralneam/wayagent">github ↗</a>
+    </nav>
+  </header>
+
+  <main>
+    <section class="intro">
+      <h1>Wayagent: An Agent-Native Wayland Compositor</h1>
+      <p class="lede">
+        Wayagent is a headless Wayland compositor written in Rust on Smithay. It gives LLM agents the accessibility tree of every open window instead of screenshots. Each window runs on its own offscreen output, every action batch is checked against a state revision, and file dialogs are answered over D-Bus without rendering a picker.
+      </p>
+      <p class="links">
+        <a href="#install">Install</a>
+        <a href="https://github.com/hnasheralneam/wayagent">Source</a>
+        <a href="https://github.com/hnasheralneam/wayagent/blob/main/docs/AGENT_GUIDE.md">Agent guide</a>
+      </p>
+    </section>
+
+    <section class="compare" aria-label="What the agent receives">
+      <figure>
+        <figcaption><span>Regular desktop</span></figcaption>
+        <div class="screenshot" role="img" aria-label="Placeholder for a 1280 by 720 screenshot">
+          <div class="shot-window">
+            <div class="shot-bar"></div>
+            <div class="shot-line w60"></div>
+            <div class="shot-field"></div>
+            <div class="shot-btns"><i></i><i></i></div>
+          </div>
+          <span class="shot-label">screenshot.png · 1280×720</span>
+        </div>
+        <p class="note">The model receives pixels and has to estimate coordinates to click.</p>
+      </figure>
+      <figure>
+        <figcaption><span>Wayagent</span></figcaption>
+<pre class="tree"><code>state_rev 2
+w1  "Document Editor"  org.wayagent.Fixture
+  [r1] label   "Document"
+  [r2] entry   "Document"     text="initial-content"
+  [r5] button  "Save"
+  [r6] button  "Cancel"</code></pre>
+        <p class="note">The model reads the element list and clicks <code>r5</code> directly.</p>
+      </figure>
+    </section>
+
+    <section id="why" class="numbered">
+      <h2><span class="n">1</span>How it works</h2>
+
+      <dl class="points">
+        <dt>Accessibility trees</dt>
+        <dd>
+          Each session runs a private <code>dbus-daemon</code> and AT-SPI2 bus. Wayagent prunes the tree, hashes it with Blake3, and assigns short reference IDs to each element. When an app has no accessibility tree, it falls back to cropped dirty rectangles or a 64&nbsp;px lettered coordinate grid.
+        </dd>
+
+        <dt>Revision checking</dt>
+        <dd>
+          A global <code>state_rev</code> increments whenever a window or popup opens, closes, or changes structure. Every action batch includes the revision it was planned against. If a modal appears before execution, Wayagent rejects the batch with <code>ERR_STALE_STATE</code> before sending any input.
+        </dd>
+
+        <dt>D-Bus file dialogs</dt>
+        <dd>
+          Wayagent claims <code>org.freedesktop.portal.Desktop</code> on the session bus. When an application opens a Save or Open dialog, the agent receives a request and responds with a file path directly.
+        </dd>
+
+        <dt>On-demand rendering</dt>
+        <dd>
+          Windows render into offscreen Pixman buffers only when a screenshot or stream is requested. The frame timer runs at 30&nbsp;Hz while clients are drawing and stops completely when they are idle, measuring 0.000% CPU with an open GTK4 application.
+        </dd>
+
+        <dt>Human takeover</dt>
+        <dd>
+          For logins and MFA prompts, the agent can request a human takeover. A person receives a one-time URL to view and control the window while the agent is blocked from reading its tree, pixels, or input. The clipboard is cleared when control returns.
+        </dd>
+      </dl>
+    </section>
+
+    <section id="results" class="numbered">
+      <h2><span class="n">2</span>Benchmarks</h2>
+      <p>
+        We ran the same models on the same five tasks with a 65-second limit per task, comparing Wayagent against a standard <code>Xvfb</code> and <code>openbox</code> desktop driven by <code>scrot</code> and <code>xdotool</code>.
+      </p>
+
+      <div class="table-scroll">
+        <table>
+          <caption>Tasks passed out of 5</caption>
+          <thead>
+            <tr><th scope="col">Model</th><th scope="col" class="num">wayagent</th><th scope="col" class="num">Xvfb</th><th scope="col" class="num">Avg. time to pass</th></tr>
+          </thead>
+          <tbody>
+            <tr><td>deepseek-v4.1-flash</td><td class="num"><b>4</b></td><td class="num">3</td><td class="num">23.8 s vs 45.4 s</td></tr>
+            <tr><td>mimo-v2.6-flash</td><td class="num"><b>4</b></td><td class="num">0</td><td class="num">44.3 s</td></tr>
+            <tr><td>nemotron-3.5-super-vl</td><td class="num"><b>1</b></td><td class="num">0</td><td class="num">56.9 s</td></tr>
+            <tr><td>nemotron-3.5-lightning</td><td class="num"><b>1</b></td><td class="num">0</td><td class="num">65.0 s</td></tr>
+          </tbody>
+          <tfoot>
+            <tr><td>Total</td><td class="num"><b>10/20</b></td><td class="num">3/20</td><td></td></tr>
+          </tfoot>
+        </table>
+      </div>
+
+      <p>
+        In a larger run of 14 models across 8 tasks (179 total runs), Wayagent passed 23% of attempts compared to 7.6% on Xvfb. On that suite, <code>qwen4-35b-a3b</code> passed 6 of 8 tasks on Wayagent compared to 3 of 8 on Xvfb.
+      </p>
+      <p class="aside">
+        No model passed the pure-canvas task on either backend, and in an Inkscape drawing test, generating the SVG directly outperformed driving a GUI.
+        <a href="https://github.com/hnasheralneam/wayagent/blob/main/docs/BENCHMARKS.md">Full benchmark notes</a>
+      </p>
+    </section>
+
+    <section id="design" class="numbered">
+      <h2><span class="n">3</span>Architecture</h2>
+      <p>
+        The compositor thread owns Wayland state and never performs blocking I/O. IPC, D-Bus, image encoding, and the takeover server run on a tokio worker pool.
+      </p>
+<pre class="diagram" aria-label="Architecture diagram"><code>  MCP client ──stdio / http──▶ wayagent-mcp
+                                    │
+                         unix socket, JSON frames,
+                         images as sealed memfds
+                                    │
+  ┌─ tokio ─────────────────────────▼──────────────────────┐
+  │  ipc   ·   a11y (AT-SPI2)   ·   portal   ·   vision    │
+  └────────────────────────────┬───────────────────────────┘
+                               │ channel
+  ┌─ calloop ──────────────────▼───────────────────────────┐
+  │  Smithay compositor  ·  Pixman offscreen outputs       │
+  └────────────────────────────┬───────────────────────────┘
+                               │ WAYLAND_DISPLAY
+                          GTK / Qt apps</code></pre>
+
+      <h3>MCP tools</h3>
+      <table class="tools">
+        <tbody>
+          <tr><td><code>desktop_launch</code></td><td>Start an application inside the session.</td></tr>
+          <tr><td><code>desktop_state</code></td><td>Return open windows, element refs, and the current revision.</td></tr>
+          <tr><td><code>desktop_act</code></td><td>Run a batch of clicks and keystrokes against a revision.</td></tr>
+          <tr><td><code>desktop_wait</code></td><td>Wait until a dialog, window, or tree change occurs.</td></tr>
+          <tr><td><code>desktop_portal_respond</code></td><td>Answer a file dialog request with a path.</td></tr>
+          <tr><td><code>desktop_snapshot</code></td><td>Capture pixels for windows without an accessibility tree.</td></tr>
+          <tr><td><code>desktop_request_human</code></td><td>Hand control of a window to a human over a one-time URL.</td></tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section id="install" class="numbered">
+      <h2><span class="n">4</span>Install</h2>
+      <p>Wayagent runs on Linux. On Debian or Ubuntu, install the build dependencies and compile the workspace:</p>
+      <div class="code">
+        <button type="button" class="copy" data-target="c1">copy</button>
+<pre id="c1"><code>sudo apt-get install -y build-essential pkg-config libpixman-1-dev \
+  libxkbcommon-dev libwayland-dev libinput-dev libudev-dev libseat-dev \
+  libgbm-dev libdrm-dev libegl-dev libgtk-4-dev dbus at-spi2-core
+
+git clone https://github.com/hnasheralneam/wayagent
+cd wayagent &amp;&amp; cargo build --release</code></pre>
+      </div>
+
+      <p>Start the compositor and connect an MCP client:</p>
+      <div class="code">
+        <button type="button" class="copy" data-target="c2">copy</button>
+<pre id="c2"><code>wayagentd --runtime-dir /tmp/wayagent-rt --wayland-display wayagent-0
+
+wayagent-mcp --transport stdio --socket /tmp/wayagent-rt/wayagent.sock</code></pre>
+      </div>
+
+      <p>To run it in a rootless container instead:</p>
+      <div class="code">
+        <button type="button" class="copy" data-target="c3">copy</button>
+<pre id="c3"><code>docker build -f Containerfile -t wayagent .
+docker run --rm -it wayagent --runtime-dir /tmp/rt</code></pre>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <span>wayagent</span>
+    <a href="https://github.com/hnasheralneam/wayagent">github.com/hnasheralneam/wayagent</a>
+  </footer>
+
+  <script src="./app.js" defer></script>
+</body>
+</html>
