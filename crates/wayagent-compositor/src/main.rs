@@ -6,6 +6,7 @@ use anyhow::{Context, Result};
 use calloop::EventLoop;
 use clap::Parser;
 use smithay::reexports::wayland_server::{Display, ListeningSocket};
+use tokio::signal::unix::{signal, SignalKind};
 use tokio::sync::broadcast;
 use tracing::info;
 use wayagent_compositor::ipc::{run_ipc_server, IpcContext};
@@ -217,17 +218,32 @@ fn main() -> Result<()> {
 
     // Main calloop event loop (blocks cleanly with 0% CPU when idle!)
     let loop_signal = event_loop.get_signal();
+    let (mut sigint, mut sigterm) = rt.block_on(async {
+        Ok::<_, std::io::Error>((
+            signal(SignalKind::interrupt())?,
+            signal(SignalKind::terminate())?,
+        ))
+    })?;
     rt.spawn(async move {
-        let _ = tokio::signal::ctrl_c().await;
+        tokio::select! {
+            _ = sigint.recv() => info!("received SIGINT; shutting down compositor"),
+            _ = sigterm.recv() => info!("received SIGTERM; shutting down compositor"),
+        }
         loop_signal.stop();
+        loop_signal.wakeup();
     });
 
     event_loop.run(None, &mut state, |state| {
         let _ = state.display_handle.flush_clients();
     })?;
+    info!("compositor event loop stopped");
 
     if let Some(mut s) = owned_session {
         s.shutdown();
+        info!("isolated session shut down");
     }
+    // Launched apps receive SIGTERM via PR_SET_PDEATHSIG when this process exits.
+    // Do not wait for their spawn_blocking waiters during runtime teardown.
+    rt.shutdown_background();
     Ok(())
 }

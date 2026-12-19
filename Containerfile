@@ -1,7 +1,7 @@
 # Rootless container for wayagent (Mesa llvmpipe default, optional /dev/dri/renderD128)
 ARG FEATURES=""
 
-FROM rust:1-trixie AS builder
+FROM docker.io/library/rust:1-trixie AS builder
 ARG FEATURES
 
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
@@ -23,7 +23,7 @@ RUN if [ -n "$FEATURES" ]; then \
     fi
 RUN cd tests/fixtures/gtk4-fixture && cargo build --release
 
-FROM debian:trixie-slim AS runtime
+FROM docker.io/library/debian:trixie-slim AS runtime
 
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
     dbus at-spi2-core \

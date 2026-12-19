@@ -23,10 +23,15 @@ struct PendingPortal {
 }
 
 #[derive(Clone)]
+struct PortalRequestHandler {
+    pending: Arc<Mutex<HashMap<String, PendingPortal>>>,
+    event_tx: broadcast::Sender<ServerEvent>,
+}
+
+#[derive(Clone)]
 pub struct PortalManager {
     conn: Connection,
     pending: Arc<Mutex<HashMap<String, PendingPortal>>>,
-    event_tx: broadcast::Sender<ServerEvent>,
     session_env: Arc<BTreeMap<String, String>>,
 }
 
@@ -128,34 +133,32 @@ impl PortalManager {
         session_env: BTreeMap<String, String>,
     ) -> Result<Self> {
         let pending = Arc::new(Mutex::new(HashMap::new()));
+        let handler = PortalRequestHandler {
+            pending: pending.clone(),
+            event_tx: event_tx.clone(),
+        };
         let conn = zbus::connection::Builder::address(dbus_address)?
+            .serve_at(
+                "/org/freedesktop/portal/desktop",
+                FileChooserIface {
+                    handler: handler.clone(),
+                },
+            )?
+            .serve_at(
+                "/org/freedesktop/portal/desktop",
+                OpenUriIface { handler },
+            )?
             .name("org.freedesktop.portal.Desktop")?
             .build()
             .await
             .context("claim org.freedesktop.portal.Desktop on private session bus")?;
 
-        let mgr = Self {
-            conn: conn.clone(),
-            pending,
-            event_tx,
-            session_env: Arc::new(session_env),
-        };
-
-        conn.object_server()
-            .at(
-                "/org/freedesktop/portal/desktop",
-                FileChooserIface { mgr: mgr.clone() },
-            )
-            .await?;
-        conn.object_server()
-            .at(
-                "/org/freedesktop/portal/desktop",
-                OpenUriIface { mgr: mgr.clone() },
-            )
-            .await?;
-
         info!("wayagent-portal claimed org.freedesktop.portal.Desktop");
-        Ok(mgr)
+        Ok(Self {
+            conn,
+            pending,
+            session_env: Arc::new(session_env),
+        })
     }
 
     /// Return an already-pending PortalRequest event if one is currently awaiting response.
@@ -297,9 +300,12 @@ impl PortalManager {
         info!(%request_id, code, "dispatched portal Response signal");
         Ok(())
     }
+}
 
+impl PortalRequestHandler {
     async fn register_request(
         &self,
+        conn: &Connection,
         sender: Option<&str>,
         options: &HashMap<String, Value<'_>>,
         kind: PortalRequestKind,
@@ -329,11 +335,10 @@ impl PortalManager {
         let req_obj = RequestObject {
             request_id: request_id.clone(),
             object_path: object_path.clone(),
-            conn: self.conn.clone(),
+            conn: conn.clone(),
             pending: self.pending.clone(),
         };
-        self.conn
-            .object_server()
+        conn.object_server()
             .at(&object_path, req_obj)
             .await
             .map_err(|e| zbus::fdo::Error::Failed(format!("register RequestObject: {e}")))?;
@@ -376,7 +381,7 @@ impl PortalManager {
 }
 
 struct FileChooserIface {
-    mgr: PortalManager,
+    handler: PortalRequestHandler,
 }
 
 #[interface(name = "org.freedesktop.portal.FileChooser")]
@@ -384,13 +389,15 @@ impl FileChooserIface {
     async fn open_file(
         &self,
         #[zbus(header)] hdr: zbus::message::Header<'_>,
+        #[zbus(connection)] conn: &Connection,
         _parent_window: &str,
         title: &str,
         options: HashMap<String, Value<'_>>,
     ) -> zbus::fdo::Result<OwnedObjectPath> {
         let sender = hdr.sender().map(|s| s.as_str());
-        self.mgr
+        self.handler
             .register_request(
+                conn,
                 sender,
                 &options,
                 PortalRequestKind::OpenFile,
@@ -403,13 +410,15 @@ impl FileChooserIface {
     async fn save_file(
         &self,
         #[zbus(header)] hdr: zbus::message::Header<'_>,
+        #[zbus(connection)] conn: &Connection,
         _parent_window: &str,
         title: &str,
         options: HashMap<String, Value<'_>>,
     ) -> zbus::fdo::Result<OwnedObjectPath> {
         let sender = hdr.sender().map(|s| s.as_str());
-        self.mgr
+        self.handler
             .register_request(
+                conn,
                 sender,
                 &options,
                 PortalRequestKind::SaveFile,
@@ -426,7 +435,7 @@ impl FileChooserIface {
 }
 
 struct OpenUriIface {
-    mgr: PortalManager,
+    handler: PortalRequestHandler,
 }
 
 #[interface(name = "org.freedesktop.portal.OpenURI")]
@@ -434,6 +443,7 @@ impl OpenUriIface {
     async fn open_uri(
         &self,
         #[zbus(header)] hdr: zbus::message::Header<'_>,
+        #[zbus(connection)] conn: &Connection,
         _parent_window: &str,
         uri: &str,
         options: HashMap<String, Value<'_>>,
@@ -441,8 +451,9 @@ impl OpenUriIface {
         let validated = validate_open_uri(uri)
             .map_err(|e| zbus::fdo::Error::InvalidArgs(e.to_string()))?;
         let sender = hdr.sender().map(|s| s.as_str());
-        self.mgr
+        self.handler
             .register_request(
+                conn,
                 sender,
                 &options,
                 PortalRequestKind::OpenUri,
