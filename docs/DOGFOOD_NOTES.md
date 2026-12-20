@@ -89,6 +89,39 @@ wayagent ctl portal-respond <id> --cancel                              # B2: app
 wayagent ctl act <inkscape-win> <rev> '[{"op":"press_key","keysym":"s","modifiers":["ctrl"]}]'  # B3: no-op
 ```
 
+## MCP session re-run — 2026-12-19
+
+Started a clean daemon (`/tmp/opencode/wayagent-rt`, registryd now auto-spawned) and drove a basic task **entirely through MCP stdio** (`initialize` → `tools/list` → `desktop_launch` → `desktop_state` → `desktop_act` → `desktop_wait(portal_request)` → `desktop_portal_respond` → verify). Result: file written with exact content `basic-mcp-task-2026-12-19`, status label `Saved: /tmp/opencode/mcp-out/basic.txt`. Script: `/tmp/opencode/mcp_task.py`.
+
+New finding while there:
+- **B8 — `desktop_wait(window_opened)` misses already-open windows.** Only `PortalRequest` replays a pending event (`first_pending_event()`); the other conditions subscribe to fresh broadcasts (`crates/wayagent-compositor/src/ipc.rs` around line 855–917). A `window_opened` wait issued after the app mapped its window burns the full timeout (`matched:false` after exactly 4000 ms) even though `desktop_state` shows the window. The handbook's golden workflow uses `window_opened` right after launch, so fast apps reliably incur one wasted timeout. Fix idea: replay a short event ring buffer (as done for portals) or match against the current window list.
+- Note: `settled` matched instantly on the idle fixture but never matched on the Inkscape window (possible continuous damage from its animated splash); worth a follow-up.
+
+## B8/B9 fix — 2026-12-19/20
+
+`desktop_wait` missed events that fired before the wait started, and the
+`window_opened` event itself carried empty `app_id`/`title` (so app_id-filtered
+waits could never match, even for live events).
+
+Fixes in `crates/wayagent-compositor`:
+- New `events.rs`: `EventBus` = broadcast sender + bounded (512) replay history.
+  `ipc.rs` wait handler subscribes first, then scans history newest-first
+  (`event_matches` shared by replay and live paths). `PortalRequest` keeps its
+  pending-queue semantics and is excluded from generic replay.
+- `state.rs`/`handlers.rs`: toplevel `WindowOpened` is deferred to the first
+  commit (when `set_app_id`/`set_title` have arrived) and re-announced if a
+  later metadata update fills in a previously empty app_id.
+- New regression test `tests/wait_replay.rs`: replays an already-open window
+  instantly with populated app_id/title, and verifies portal waits still block
+  with no pending request. Plus `events.rs` unit tests.
+
+Verification:
+- `cargo test -p wayagent-compositor --test wait_replay` → ok (0.92s).
+- Full workspace suite → 27 targets ok, 0 failures (one `phase5` blip under
+  parallel load was flaky; 10/11 isolated reruns + clean full rerun passed).
+- Live MCP: basic task still DONE; `window_opened` waits now return in ~0.00s
+  (were full timeouts), `tree_changed{since_rev}` replays instantly too.
+
 ## Patches in the working tree (uncommitted)
 
 1. `crates/wayagent-launcher/src/session.rs` — spawn `at-spi2-registryd` on the private bus (+ lifecycle wiring). Fixes B1; makes `cargo test --workspace` fully green on this host.

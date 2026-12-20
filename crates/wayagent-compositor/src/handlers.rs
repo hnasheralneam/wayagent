@@ -110,6 +110,7 @@ impl CompositorHandler for WayAgentState {
         let now = Instant::now();
         let mut any_meaningful = false;
         let mut metadata_changed = false;
+        let mut to_announce = Vec::new();
 
         for managed in self.windows.values_mut() {
             if managed
@@ -129,17 +130,36 @@ impl CompositorHandler for WayAgentState {
                         (None, None)
                     }
                 });
+                let mut window_meta_changed = false;
                 if let Some(t) = new_title {
                     if managed.title != t {
                         managed.title = t;
                         metadata_changed = true;
+                        window_meta_changed = true;
                     }
                 }
                 if let Some(a) = new_app_id {
                     if managed.app_id != a {
                         managed.app_id = a;
                         metadata_changed = true;
+                        window_meta_changed = true;
                     }
+                }
+                // Announce the window once its metadata is known: either the
+                // deferred first-commit event, or a re-announcement when a
+                // previously empty app_id finally arrives.
+                if managed.open_event_pending
+                    || (window_meta_changed
+                        && managed.open_event_needs_metadata
+                        && !managed.app_id.is_empty())
+                {
+                    managed.open_event_pending = false;
+                    managed.open_event_needs_metadata = managed.app_id.is_empty();
+                    to_announce.push((
+                        managed.window_id.clone(),
+                        managed.app_id.clone(),
+                        managed.title.clone(),
+                    ));
                 }
 
                 if damage_rects.is_empty() {
@@ -160,6 +180,14 @@ impl CompositorHandler for WayAgentState {
 
         if metadata_changed {
             self.bump_rev();
+        }
+        for (window_id, app_id, title) in to_announce {
+            let _ = self.event_tx.send(ServerEvent::WindowOpened {
+                state_rev: self.state_rev,
+                window_id,
+                app_id,
+                title,
+            });
         }
 
         // Check popup commits and mark parent window dirty for rendering

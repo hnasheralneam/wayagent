@@ -18,7 +18,7 @@ use smithay::wayland::output::OutputManagerState;
 use smithay::wayland::selection::data_device::DataDeviceState;
 use smithay::wayland::shell::xdg::XdgShellState;
 use smithay::wayland::shm::ShmState;
-use tokio::sync::{broadcast, oneshot};
+use tokio::sync::oneshot;
 use tracing::{debug, info, warn};
 use wayagent_proto::{
     Action, ErrorCode, Rect, ServerEvent, SnapshotRegion, WindowInfo, WireError,
@@ -77,6 +77,12 @@ pub struct ManagedWindow {
     pub settled: bool,
     pub needs_render: bool,
     pub a11y_node_count: usize,
+    /// `WindowOpened` is deferred until the first commit so the event carries
+    /// the toplevel's real app_id/title (both are set after `new_toplevel`).
+    pub open_event_pending: bool,
+    /// True when the open event went out with an empty app_id; a later
+    /// metadata update re-announces the window with its real app_id.
+    pub open_event_needs_metadata: bool,
 }
 
 impl ManagedWindow {
@@ -235,7 +241,7 @@ pub struct WayAgentState {
     pub paste_clear_timer_token: Option<RegistrationToken>,
 
     pub control_mode: ControlMode,
-    pub event_tx: broadcast::Sender<ServerEvent>,
+    pub event_tx: crate::events::EventBus,
     pub clipboard_text: Option<String>,
     pub pending_paste_text: Option<String>,
     pub serial_counter: u32,
@@ -246,7 +252,7 @@ impl WayAgentState {
         display_handle: DisplayHandle,
         loop_handle: LoopHandle<'static, WayAgentState>,
         config: CompositorConfig,
-        event_tx: broadcast::Sender<ServerEvent>,
+        event_tx: crate::events::EventBus,
     ) -> Result<Self> {
         let compositor_state = CompositorState::new::<Self>(&display_handle);
         let xdg_shell_state = XdgShellState::new::<Self>(&display_handle);
@@ -445,6 +451,8 @@ impl WayAgentState {
             settled: false,
             needs_render: true,
             a11y_node_count: 0,
+            open_event_pending: !is_popup,
+            open_event_needs_metadata: false,
         };
         self.windows.insert(window_id.clone(), managed);
         let rev = self.bump_rev();
@@ -455,14 +463,11 @@ impl WayAgentState {
                 window_id: window_id.clone(),
                 parent_window_id: parent_window_id.unwrap_or_default(),
             });
-        } else {
-            let _ = self.event_tx.send(ServerEvent::WindowOpened {
-                state_rev: rev,
-                window_id: window_id.clone(),
-                app_id,
-                title,
-            });
         }
+        // Toplevel `WindowOpened` is deferred to the first commit: at
+        // `new_toplevel` time the client has not sent set_app_id/set_title
+        // yet, so an immediate event would carry empty metadata and an
+        // app_id-filtered `desktop_wait` could never match it.
 
         info!(%window_id, pid, state_rev = rev, "mapped virtual window");
         Ok(window_id)

@@ -7,12 +7,10 @@ use calloop::EventLoop;
 use clap::Parser;
 use smithay::reexports::wayland_server::{Display, ListeningSocket};
 use tokio::signal::unix::{signal, SignalKind};
-use tokio::sync::broadcast;
 use tracing::info;
 use wayagent_compositor::ipc::{run_ipc_server, IpcContext};
 use wayagent_compositor::{CompositorCommand, CompositorConfig, WayAgentState};
 use wayagent_launcher::{IsolatedSession, SessionOptions};
-use wayagent_proto::ServerEvent;
 
 #[derive(Debug, Parser)]
 #[command(name = "wayagentd", about = "Headless AI-native Wayland compositor")]
@@ -123,7 +121,7 @@ fn main() -> Result<()> {
         "wayagentd Wayland compositor started"
     );
 
-    let (event_tx, _event_rx) = broadcast::channel::<ServerEvent>(256);
+    let event_tx = wayagent_compositor::events::EventBus::new(256);
     let (cmd_tx, cmd_rx) = calloop::channel::channel::<CompositorCommand>();
 
     let cfg = CompositorConfig {
@@ -184,7 +182,7 @@ fn main() -> Result<()> {
     let portal = if let Some(ref addr) = dbus_addr {
         match rt.block_on(wayagent_portal::PortalManager::start(
             addr,
-            event_tx.clone(),
+            event_tx.sender(),
             session_env.clone(),
         )) {
             Ok(p) => Some(p),

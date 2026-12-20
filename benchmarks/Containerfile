@@ -1,0 +1,43 @@
+# Benchmark container image built on top of the local Debian wayagent image.
+# Includes Xvfb/Openbox/scrot/xdotool for regular baseline A/B tests and
+# GTK4/Python/GUI apps required by benchmarks/campaign.py.
+FROM localhost/wayagent:debian-dev
+
+USER root
+
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+    python3 \
+    python3-gi \
+    python3-gi-cairo \
+    python3-pil \
+    gir1.2-gtk-4.0 \
+    gir1.2-gtk-3.0 \
+    gir1.2-atspi-2.0 \
+    xvfb \
+    openbox \
+    scrot \
+    xdotool \
+    mousepad \
+    inkscape \
+    libreoffice-calc \
+    procps \
+    x11-utils \
+    && rm -rf /var/lib/apt/lists/*
+
+# Mirror the expected fixture layout so benchmark prompts remain unchanged.
+RUN mkdir -p /home/sysadmin/wayagent/benchmarks \
+    /home/sysadmin/wayagent/target/debug \
+    /home/sysadmin/wayagent/tests/fixtures/gtk4-fixture/target/debug \
+    && ln -sf /usr/local/bin/wayagentd /home/sysadmin/wayagent/target/debug/wayagentd \
+    && ln -sf /usr/local/bin/wayagent-mcp /home/sysadmin/wayagent/target/debug/wayagent-mcp \
+    && ln -sf /usr/local/bin/wayagent-launcher /home/sysadmin/wayagent/target/debug/wayagent-launcher \
+    && ln -sf /usr/local/bin/wayagent /home/sysadmin/wayagent/target/debug/wayagent \
+    && ln -sf /usr/local/bin/gtk4-fixture /home/sysadmin/wayagent/tests/fixtures/gtk4-fixture/target/debug/gtk4-fixture \
+    && chown -R wayagent:wayagent /home/sysadmin
+
+COPY --chown=wayagent:wayagent advanced.py bench_app.py regular_desktop_mcp.py tasks_ab.json /home/sysadmin/wayagent/benchmarks/
+
+USER wayagent
+WORKDIR /home/wayagent
+
+ENTRYPOINT ["/usr/local/bin/wayagentd"]

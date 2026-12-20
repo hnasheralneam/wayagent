@@ -1,0 +1,9 @@
+.git
+target
+**/target
+.ruff_cache
+benchmarks
+docs
+site
+.env
+.env.*

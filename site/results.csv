@@ -214,8 +214,8 @@ Advanced pairs,litellm/qwen4-35b-a3b,wayagent,t9_keyboard,Basic,Advanced,1,pass,
 Advanced pairs,litellm/qwen4-35b-a3b,regular,t9_keyboard,Basic,Advanced,1,pass,16.05,10071,9062,563,446,36262,6,5,3,0,1,1.297,0,0,90,2bd77740fc8c732a
 Advanced pairs,litellm/qwen4-35b-a3b-abliterated,wayagent,t9_keyboard,Basic,Advanced,1,pass,12.22,9946,8660,579,707,52374,8,7,0,4,0,0.94,0,1,90,2bd77740fc8c732a
 Advanced pairs,litellm/qwen4-35b-a3b-abliterated,regular,t9_keyboard,Basic,Advanced,1,timeout,90.07,40496,31777,1749,6970,236472,12,14,1,0,0,0.295,0,1,90,2bd77740fc8c732a
-Advanced pairs unmatched,litellm/qwen4-35b-a3b,wayagent,t10_unicode,Basic,Advanced,1,pass,41.44,12117,9606,884,1627,77515,10,9,0,7,0,1.781,0,0,90,2bd77740fc8c732a
-Advanced pairs unmatched,litellm/qwen4-35b-a3b-abliterated,wayagent,t10_unicode,Basic,Advanced,1,pass,8.46,9268,8366,438,464,35956,6,5,0,4,0,0.237,0,0,90,2bd77740fc8c732a
+Advanced pairs,litellm/qwen4-35b-a3b,wayagent,t10_unicode,Basic,Advanced,1,pass,41.44,12117,9606,884,1627,77515,10,9,0,7,0,1.781,0,0,90,2bd77740fc8c732a
+Advanced pairs,litellm/qwen4-35b-a3b-abliterated,wayagent,t10_unicode,Basic,Advanced,1,pass,8.46,9268,8366,438,464,35956,6,5,0,4,0,0.237,0,0,90,2bd77740fc8c732a
 Advanced pairs,litellm/qwen4-35b-a3b,wayagent,t11_options,Forms,Advanced,1,pass,68.41,18726,13712,2262,2752,272581,23,22,4,13,0,0.844,0,0,90,2bd77740fc8c732a
 Advanced pairs,litellm/qwen4-35b-a3b,regular,t11_options,Forms,Advanced,1,pass,25.27,13342,11995,762,585,69835,9,8,6,0,5,0.885,0,0,90,2bd77740fc8c732a
 Advanced pairs,litellm/qwen4-35b-a3b-abliterated,wayagent,t11_options,Forms,Advanced,1,pass,44.26,15733,12927,1519,1287,143462,15,14,1,16,0,0.161,0,0,90,2bd77740fc8c732a
@@ -298,6 +298,60 @@ Advanced pairs,litellm/qwen4-35b-a3b-abliterated,regular,t30_migration,Long hori
 Advanced pairs,litellm/qwen4-35b-a3b-abliterated,wayagent,t30_migration,Long horizon,Advanced,1,pass,103.29,39331,21581,3487,14263,656651,29,31,2,41,0,0.356,0,2,240,2bd77740fc8c732a
 Advanced pairs,litellm/qwen4-35b-a3b,wayagent,t31_transfer,Long horizon,Advanced,1,pass,217.96,44929,26751,4844,13334,678288,28,28,3,45,0,1.059,0,2,240,2bd77740fc8c732a
 Advanced pairs,litellm/qwen4-35b-a3b,regular,t31_transfer,Long horizon,Advanced,1,pass,92.48,26531,18180,2191,6160,248526,17,16,13,0,14,1.594,0,1,240,2bd77740fc8c732a
+Advanced pairs,litellm/qwen4-35b-a3b,regular,t10_unicode,Basic,Advanced,1,pass,22.07,10757,9038,527,1192,38979,6,5,3,0,2,4.543,0,0,90,2bd77740fc8c732a
+Advanced pairs,litellm/qwen4-35b-a3b-abliterated,regular,t10_unicode,Basic,Advanced,1,pass,31.89,9948,9069,470,409,36041,6,5,3,0,2,0.455,0,0,90,2bd77740fc8c732a
+Advanced pairs,litellm/qwen4-35b-a3b-abliterated,wayagent,t31_transfer,Long horizon,Advanced,1,pass,89.13,41170,31796,3811,5563,764874,31,31,4,38,0,0.279,0,3,240,2bd77740fc8c732a
+Advanced pairs,litellm/qwen4-35b-a3b-abliterated,regular,t31_transfer,Long horizon,Advanced,1,pass,46.67,22419,15684,1746,4989,157528,13,12,10,0,16,0.196,0,0,240,2bd77740fc8c732a
+Advanced pairs,litellm/qwen4-35b-a3b,regular,t9_keyboard,Basic,Advanced,2,timeout,90.01,20159,12704,1086,6369,123018,12,12,9,0,3,1.601,0,1,90,2bd77740fc8c732a
+Advanced pairs,litellm/qwen4-35b-a3b,wayagent,t9_keyboard,Basic,Advanced,2,pass,28.69,9843,8837,492,514,37168,6,5,1,3,0,0.578,0,0,90,2bd77740fc8c732a
+Advanced pairs,litellm/qwen4-35b-a3b-abliterated,regular,t9_keyboard,Basic,Advanced,2,timeout,90.01,30351,18964,1566,9821,285851,20,22,12,0,6,0.244,0,1,90,2bd77740fc8c732a
+Advanced pairs,litellm/qwen4-35b-a3b-abliterated,wayagent,t9_keyboard,Basic,Advanced,2,pass,8.19,9829,8783,482,564,37798,6,5,0,4,0,0.238,0,0,90,2bd77740fc8c732a
+Advanced pairs,litellm/qwen4-35b-a3b,wayagent,t10_unicode,Basic,Advanced,2,pass,13.52,9112,8008,473,631,36499,6,5,0,4,0,0.648,0,0,90,2bd77740fc8c732a
+Advanced pairs,litellm/qwen4-35b-a3b,regular,t10_unicode,Basic,Advanced,2,pass,20.1,9860,8921,510,429,35500,6,5,3,0,2,0.913,0,0,90,2bd77740fc8c732a
+Advanced pairs,litellm/qwen4-35b-a3b-abliterated,wayagent,t10_unicode,Basic,Advanced,2,pass,20.34,10398,9217,549,632,51599,8,7,0,4,0,0.122,0,0,90,2bd77740fc8c732a
+Advanced pairs,litellm/qwen4-35b-a3b-abliterated,regular,t10_unicode,Basic,Advanced,2,pass,18.81,10079,9052,454,573,29651,5,4,3,0,2,0.595,0,0,90,2bd77740fc8c732a
+Advanced pairs,litellm/qwen4-35b-a3b,regular,t11_options,Forms,Advanced,2,pass,29.22,13290,11808,776,706,62696,8,7,6,0,5,0.799,0,0,90,2bd77740fc8c732a
+Advanced pairs,litellm/qwen4-35b-a3b,wayagent,t11_options,Forms,Advanced,2,pass,49.91,20035,16032,2152,1851,186369,15,14,2,17,0,1.307,0,0,90,2bd77740fc8c732a
+Advanced pairs,litellm/qwen4-35b-a3b-abliterated,regular,t11_options,Forms,Advanced,2,pass,25.41,11755,10763,641,351,48562,7,6,5,0,5,0.216,0,0,90,2bd77740fc8c732a
+Advanced pairs,litellm/qwen4-35b-a3b-abliterated,wayagent,t11_options,Forms,Advanced,2,pass,45.91,16125,13686,1484,955,138061,14,13,0,15,0,0.247,0,0,90,2bd77740fc8c732a
+Advanced pairs,litellm/qwen4-35b-a3b,wayagent,t12_address,Forms,Advanced,2,timeout,90.01,35973,27006,1315,7652,165200,15,16,3,6,0,1.485,0,2,90,2bd77740fc8c732a
+Advanced pairs,litellm/qwen4-35b-a3b,regular,t12_address,Forms,Advanced,2,timeout,90.01,20273,11984,1606,6683,125226,12,13,8,0,8,1.193,0,1,90,2bd77740fc8c732a
+Advanced pairs unmatched,litellm/qwen4-35b-a3b-abliterated,wayagent,t12_address,Forms,Advanced,2,pass,49.0,26088,18594,2136,5358,287204,19,17,3,11,0,0.202,0,1,90,2bd77740fc8c732a
+Advanced pairs,litellm/qwen4-35b-a3b-abliterated,regular,t32_resume,Long horizon,Advanced,1,timeout,240.01,38985,23903,2670,12412,418344,24,25,20,0,15,0.412,0,2,240,2bd77740fc8c732a
+Advanced pairs unmatched,litellm/qwen4-35b-a3b,wayagent,t32_resume,Long horizon,Advanced,1,pass,240.01,37351,18946,4302,14103,669286,34,36,4,35,0,0.715,0,1,240,2bd77740fc8c732a
+Advanced pairs,litellm/qwen4-35b-a3b-abliterated,wayagent,t32_resume,Long horizon,Advanced,1,timeout,240.01,34407,14133,4007,16267,452340,26,27,4,41,0,0.159,0,2,240,2bd77740fc8c732a
+Advanced pairs,litellm/qwen4-35b-a3b,regular,t1_semantic_click,Basic,1 - Simple,2,pass,38.38,13522,10826,1025,1671,59260,8,7,5,0,2,0.44,0,0,90,2bd77740fc8c732a
+Advanced pairs,litellm/qwen4-35b-a3b-abliterated,wayagent,t1_semantic_click,Basic,1 - Simple,2,pass,11.99,8979,7788,665,526,45011,7,6,0,2,0,0.27,0,0,90,2bd77740fc8c732a
+Advanced pairs,litellm/qwen4-35b-a3b,wayagent,t1_semantic_click,Basic,1 - Simple,2,pass,14.64,8642,7765,486,391,44361,7,6,0,2,0,0.687,0,0,90,2bd77740fc8c732a
+Advanced pairs,litellm/qwen4-35b-a3b-abliterated,regular,t1_semantic_click,Basic,1 - Simple,2,pass,28.95,13746,10850,859,2037,59380,8,7,5,0,2,0.383,0,0,90,2bd77740fc8c732a
+Advanced pairs,litellm/qwen4-35b-a3b,wayagent,t2_edit_and_save,Basic,2 - Easy-Medium,2,fail,28.08,13558,10093,1278,2187,68060,8,7,0,4,0,2.42,0,0,90,2bd77740fc8c732a
+Advanced pairs,litellm/qwen4-35b-a3b-abliterated,wayagent,t2_edit_and_save,Basic,2 - Easy-Medium,2,pass,9.59,8778,7810,465,503,45973,7,6,0,3,0,0.322,0,0,90,2bd77740fc8c732a
+Advanced pairs,litellm/qwen4-35b-a3b-abliterated,regular,t2_edit_and_save,Basic,2 - Easy-Medium,2,pass,30.8,16286,11995,991,3300,71346,8,7,6,0,3,0.426,0,0,90,2bd77740fc8c732a
+Advanced pairs,litellm/qwen4-35b-a3b,regular,t2_edit_and_save,Basic,2 - Easy-Medium,2,timeout,90.02,17852,13074,1188,3590,118321,12,12,7,0,3,0.519,0,0,90,2bd77740fc8c732a
+Advanced pairs,litellm/qwen4-35b-a3b,regular,t3_multi_step_form,Forms,3 - Medium-Hard,2,timeout,90.01,28096,21777,1876,4443,240264,13,13,12,0,9,0.553,0,0,90,2bd77740fc8c732a
+Advanced pairs,litellm/qwen4-35b-a3b-abliterated,wayagent,t3_multi_step_form,Forms,3 - Medium-Hard,2,pass,15.46,14018,12196,943,879,85155,10,9,0,8,0,0.808,0,0,90,2bd77740fc8c732a
+Advanced pairs,litellm/qwen4-35b-a3b,wayagent,t3_multi_step_form,Forms,3 - Medium-Hard,2,pass,26.19,16588,13984,1404,1200,118282,11,10,0,8,0,1.122,0,0,90,2bd77740fc8c732a
+Advanced pairs,litellm/qwen4-35b-a3b-abliterated,regular,t3_multi_step_form,Forms,3 - Medium-Hard,2,timeout,90.01,25702,15785,1453,8464,158925,13,15,10,0,7,0.778,0,2,90,2bd77740fc8c732a
+Advanced pairs,litellm/qwen4-35b-a3b,wayagent,t4_canvas_som_grid,Visual,4 - Hard (Vision Grid),2,pass,32.89,10593,8746,889,958,47621,7,6,1,2,0,0.675,0,0,90,2bd77740fc8c732a
+Advanced pairs,litellm/qwen4-35b-a3b-abliterated,regular,t4_canvas_som_grid,Visual,4 - Hard (Vision Grid),2,pass,12.94,7808,7146,372,290,26584,5,4,1,0,1,0.449,0,0,90,2bd77740fc8c732a
+Advanced pairs,litellm/qwen4-35b-a3b-abliterated,wayagent,t4_canvas_som_grid,Visual,4 - Hard (Vision Grid),2,pass,14.31,10307,8584,750,973,47109,7,6,1,2,0,0.234,0,0,90,2bd77740fc8c732a
+Advanced pairs,litellm/qwen4-35b-a3b,regular,t4_canvas_som_grid,Visual,4 - Hard (Vision Grid),2,pass,49.48,14593,10973,926,2694,55153,7,6,5,0,1,1.352,0,0,90,2bd77740fc8c732a
+Advanced pairs,litellm/qwen4-35b-a3b,regular,t5_race_modal_recovery,Recovery,5 - Very Difficult,2,pass,53.57,16780,13594,1510,1676,91872,10,9,8,0,5,1.21,0,0,90,2bd77740fc8c732a
+Advanced pairs,litellm/qwen4-35b-a3b-abliterated,wayagent,t5_race_modal_recovery,Recovery,5 - Very Difficult,2,pass,16.2,12394,11103,1040,251,92961,11,10,0,8,0,0.348,0,0,90,2bd77740fc8c732a
+Advanced pairs,litellm/qwen4-35b-a3b,wayagent,t5_race_modal_recovery,Recovery,5 - Very Difficult,2,pass,26.41,16347,13438,1710,1199,128108,12,11,0,9,0,2.494,0,0,90,2bd77740fc8c732a
+Advanced pairs,litellm/qwen4-35b-a3b-abliterated,regular,t5_race_modal_recovery,Recovery,5 - Very Difficult,2,pass,34.2,21942,19847,1072,1023,152487,11,10,8,0,5,0.502,0,0,90,2bd77740fc8c732a
+Advanced pairs,litellm/qwen4-35b-a3b,wayagent,t6_dynamic_audit_filter,Reasoning,6 - Hard (Cross-Tab Calc),2,pass,22.04,14729,12908,1333,488,83605,9,8,0,11,0,0.73,0,0,90,2bd77740fc8c732a
+Advanced pairs,litellm/qwen4-35b-a3b-abliterated,regular,t6_dynamic_audit_filter,Reasoning,6 - Hard (Cross-Tab Calc),2,pass,43.24,26945,21746,1537,3662,198218,12,11,8,0,8,0.639,0,0,90,2bd77740fc8c732a
+Advanced pairs,litellm/qwen4-35b-a3b-abliterated,wayagent,t6_dynamic_audit_filter,Reasoning,6 - Hard (Cross-Tab Calc),2,pass,48.62,19829,14265,2733,2831,344423,26,25,0,22,0,0.364,0,0,90,2bd77740fc8c732a
+Advanced pairs,litellm/qwen4-35b-a3b,regular,t6_dynamic_audit_filter,Reasoning,6 - Hard (Cross-Tab Calc),2,timeout,90.01,22425,14453,1743,6229,148123,11,12,6,0,0,3.01,0,2,90,2bd77740fc8c732a
+Advanced pairs,litellm/qwen4-35b-a3b,regular,t7_validation_error_recovery,Recovery,7 - Very Hard (Error Recovery),2,timeout,90.01,26297,16966,2356,6975,106937,11,11,8,0,5,1.974,0,0,90,2bd77740fc8c732a
+Advanced pairs,litellm/qwen4-35b-a3b,wayagent,t7_validation_error_recovery,Recovery,7 - Very Hard (Error Recovery),2,fail,53.91,23752,19404,1797,2551,219204,15,14,0,10,0,0.535,0,0,90,2bd77740fc8c732a
+Advanced pairs,litellm/qwen4-35b-a3b-abliterated,regular,t7_validation_error_recovery,Recovery,7 - Very Hard (Error Recovery),2,pass,62.7,19701,14695,1811,3195,127769,13,12,9,0,5,0.723,0,0,90,2bd77740fc8c732a
+Advanced pairs,litellm/qwen4-35b-a3b-abliterated,wayagent,t7_validation_error_recovery,Recovery,7 - Very Hard (Error Recovery),2,fail,63.52,19127,13794,1967,3366,146112,13,12,0,18,0,0.469,1,0,90,2bd77740fc8c732a
+Advanced pairs,litellm/qwen4-35b-a3b,wayagent,t8_nested_workflow_chain,Workflow,8 - Extreme (Chained Modals),2,fail,39.03,15966,12339,2186,1441,182122,17,16,0,20,0,1.085,0,0,90,2bd77740fc8c732a
+Advanced pairs,litellm/qwen4-35b-a3b-abliterated,wayagent,t8_nested_workflow_chain,Workflow,8 - Extreme (Chained Modals),2,fail,36.31,15534,12587,1962,985,190708,18,17,0,18,0,0.147,0,0,90,2bd77740fc8c732a
+Advanced pairs,litellm/qwen4-35b-a3b-abliterated,regular,t8_nested_workflow_chain,Workflow,8 - Extreme (Chained Modals),2,timeout,90.02,23482,16295,1814,5373,224488,18,18,12,0,8,0.319,0,2,90,2bd77740fc8c732a
+Advanced pairs,litellm/qwen4-35b-a3b,regular,t8_nested_workflow_chain,Workflow,8 - Extreme (Chained Modals),2,timeout,90.03,16814,11056,1187,4571,108510,11,13,7,0,3,0.892,0,0,90,2bd77740fc8c732a
 Semantic only,litellm/qwen3.8-flash-next,wayagent,t1_semantic_click,Basic,1 - Simple,1,pass,35.09,44147,43226,265,656,0,6,5,0,2,0,8.164,0,0,90,2bd77740fc8c732a
 Semantic only,litellm/deepseek-flash,wayagent,t1_semantic_click,Basic,1 - Simple,1,pass,11.59,8968,8495,446,27,42880,7,6,0,2,0,0.294,0,0,90,2bd77740fc8c732a
 Semantic only,litellm/lfm3,wayagent,t1_semantic_click,Basic,1 - Simple,1,timeout,90.01,27600,18447,1118,8035,185365,13,22,0,0,0,3.166,0,2,90,2bd77740fc8c732a
@@ -383,3 +437,38 @@ Semantic only,litellm/nemochonk-nano,wayagent,t29_reconcile,Long horizon,Advance
 Semantic only,litellm/qwen3.8-flash-next,wayagent,t30_migration,Long horizon,Advanced,1,timeout,240.03,104618,102357,458,1803,0,11,11,2,6,0,21.531,0,1,240,2bd77740fc8c732a
 Semantic only,litellm/deepseek-flash,wayagent,t30_migration,Long horizon,Advanced,1,pass,143.72,28708,22405,2874,3429,494592,31,30,7,22,0,2.129,0,1,240,2bd77740fc8c732a
 Semantic only,litellm/nemochonk-nano,wayagent,t30_migration,Long horizon,Advanced,1,timeout,240.03,68680,66915,329,1436,0,8,8,1,6,0,5.687,0,0,240,2bd77740fc8c732a
+Semantic only,litellm/nemochonk-nano,wayagent,t8_nested_workflow_chain,Workflow,8 - Extreme (Chained Modals),2,timeout,90.01,64346,63429,366,551,0,8,8,1,4,0,10.114,0,0,90,2bd77740fc8c732a
+Semantic only,litellm/qwen3.8-flash-next,wayagent,t9_keyboard,Basic,Advanced,2,pass,40.78,44445,43575,240,630,0,6,5,0,3,0,7.254,0,0,90,2bd77740fc8c732a
+Semantic only,litellm/nemochonk-nano,wayagent,t9_keyboard,Basic,Advanced,2,pass,34.47,49791,49046,262,483,0,7,6,0,3,0,10.409,0,1,90,2bd77740fc8c732a
+Semantic only,litellm/qwen3.8-flash-next,wayagent,t10_unicode,Basic,Advanced,2,pass,54.74,96694,95663,273,758,0,7,6,0,4,0,15.331,0,0,90,2bd77740fc8c732a
+Semantic only,litellm/deepseek-flash,wayagent,t10_unicode,Basic,Advanced,2,pass,30.33,13426,12549,668,209,117888,11,10,0,7,0,0.382,0,0,90,2bd77740fc8c732a
+Semantic only,litellm/qwen3.8-flash-next,wayagent,t11_options,Forms,Advanced,2,timeout,90.01,89326,87644,485,1197,0,12,12,0,7,0,17.164,0,1,90,2bd77740fc8c732a
+Semantic only,litellm/deepseek-flash,wayagent,t11_options,Forms,Advanced,2,pass,47.23,18017,15683,1527,807,278912,24,23,2,15,0,1.352,0,1,90,2bd77740fc8c732a
+Semantic only,litellm/nemochonk-nano,wayagent,t11_options,Forms,Advanced,2,timeout,90.01,141033,139175,584,1274,0,13,13,1,8,0,5.836,0,0,90,2bd77740fc8c732a
+Semantic only,litellm/qwen3.8-flash-next,wayagent,t31_transfer,Long horizon,Advanced,1,timeout,240.01,295564,290448,713,4403,0,16,16,3,12,0,9.416,0,1,240,2bd77740fc8c732a
+Semantic only,litellm/nemochonk-nano,wayagent,t31_transfer,Long horizon,Advanced,1,timeout,240.01,55356,52732,290,2334,0,7,7,1,4,0,11.416,0,1,240,2bd77740fc8c732a
+Semantic only,litellm/deepseek-flash,wayagent,t31_transfer,Long horizon,Advanced,1,timeout,240.04,52598,38716,3117,10765,1201152,37,37,5,25,0,1.35,0,1,240,2bd77740fc8c732a
+Semantic only,litellm/qwen3.8-flash-next,wayagent,t32_resume,Long horizon,Advanced,1,timeout,240.03,289839,285993,1166,2680,0,23,23,1,20,0,10.061,0,0,240,2bd77740fc8c732a
+Semantic only,litellm/nemochonk-nano,wayagent,t32_resume,Long horizon,Advanced,1,timeout,240.01,218996,214498,887,3611,0,16,16,4,16,0,12.641,0,0,240,2bd77740fc8c732a
+Semantic only,litellm/deepseek-flash,wayagent,t32_resume,Long horizon,Advanced,1,timeout,240.02,40181,21854,4115,14212,797184,40,40,8,60,0,1.544,0,1,240,2bd77740fc8c732a
+Semantic only,litellm/qwen3.8-flash-next,wayagent,t1_semantic_click,Basic,1 - Simple,2,pass,40.83,50115,49524,287,304,0,7,6,0,2,0,4.334,0,0,90,2bd77740fc8c732a
+Semantic only,litellm/deepseek-flash,wayagent,t1_semantic_click,Basic,1 - Simple,2,pass,10.9,6316,5880,419,17,45312,7,6,0,2,0,0.208,0,0,90,2bd77740fc8c732a
+Semantic only,litellm/nemochonk-nano,wayagent,t1_semantic_click,Basic,1 - Simple,2,pass,35.34,49524,49069,266,189,0,7,6,0,2,0,5.323,0,0,90,2bd77740fc8c732a
+Semantic only,litellm/qwen3.8-flash-next,wayagent,t2_edit_and_save,Basic,2 - Easy-Medium,2,pass,46.92,51440,50657,317,466,0,7,6,0,3,0,10.599,0,0,90,2bd77740fc8c732a
+Semantic only,litellm/deepseek-flash,wayagent,t2_edit_and_save,Basic,2 - Easy-Medium,2,pass,16.58,6686,5927,517,242,52992,8,7,0,3,0,3.131,0,1,90,2bd77740fc8c732a
+Semantic only,litellm/nemochonk-nano,wayagent,t2_edit_and_save,Basic,2 - Easy-Medium,2,pass,50.49,58219,57255,349,615,0,8,7,0,3,0,10.825,0,0,90,2bd77740fc8c732a
+Semantic only,litellm/qwen3.8-flash-next,wayagent,t3_multi_step_form,Forms,3 - Medium-Hard,2,pass,51.61,59530,58557,490,483,0,7,6,0,7,0,2.21,0,0,90,2bd77740fc8c732a
+Semantic only,litellm/deepseek-flash,wayagent,t3_multi_step_form,Forms,3 - Medium-Hard,2,pass,22.32,13066,11939,921,206,120704,13,12,0,9,0,1.673,0,1,90,2bd77740fc8c732a
+Semantic only,litellm/nemochonk-nano,wayagent,t3_multi_step_form,Forms,3 - Medium-Hard,2,pass,67.13,61075,59898,602,575,0,7,6,0,8,0,3.943,0,0,90,2bd77740fc8c732a
+Semantic only,litellm/qwen3.8-flash-next,wayagent,t5_race_modal_recovery,Recovery,5 - Very Difficult,2,pass,62.17,104602,103234,494,874,0,11,10,0,8,0,12.161,0,0,90,2bd77740fc8c732a
+Semantic only,litellm/deepseek-flash,wayagent,t5_race_modal_recovery,Recovery,5 - Very Difficult,2,pass,16.75,10515,9672,709,134,93824,11,10,0,8,0,0.224,0,0,90,2bd77740fc8c732a
+Semantic only,litellm/nemochonk-nano,wayagent,t5_race_modal_recovery,Recovery,5 - Very Difficult,2,timeout,90.02,61250,59947,443,860,0,7,7,0,8,0,15.449,0,1,90,2bd77740fc8c732a
+Semantic only,litellm/qwen3.8-flash-next,wayagent,t6_dynamic_audit_filter,Reasoning,6 - Hard (Cross-Tab Calc),2,timeout,90.01,60134,58374,573,1187,0,7,7,0,11,0,8.51,0,0,90,2bd77740fc8c732a
+Semantic only,litellm/deepseek-flash,wayagent,t6_dynamic_audit_filter,Reasoning,6 - Hard (Cross-Tab Calc),2,pass,22.42,15119,13818,901,400,139136,13,12,0,11,0,0.454,0,0,90,2bd77740fc8c732a
+Semantic only,litellm/nemochonk-nano,wayagent,t6_dynamic_audit_filter,Reasoning,6 - Hard (Cross-Tab Calc),2,pass,85.24,99644,98193,744,707,0,9,8,0,12,0,2.352,0,0,90,2bd77740fc8c732a
+Semantic only,litellm/qwen3.8-flash-next,wayagent,t7_validation_error_recovery,Recovery,7 - Very Hard (Error Recovery),2,timeout,90.02,54002,52841,373,788,0,8,8,0,4,0,17.165,0,1,90,2bd77740fc8c732a
+Semantic only,litellm/deepseek-flash,wayagent,t7_validation_error_recovery,Recovery,7 - Very Hard (Error Recovery),2,fail,32.08,13048,11348,984,716,138496,15,14,0,11,0,1.796,0,1,90,2bd77740fc8c732a
+Semantic only,litellm/nemochonk-nano,wayagent,t7_validation_error_recovery,Recovery,7 - Very Hard (Error Recovery),2,timeout,90.02,54818,53553,459,806,0,6,6,1,6,0,3.516,0,0,90,2bd77740fc8c732a
+Semantic only,litellm/qwen3.8-flash-next,wayagent,t8_nested_workflow_chain,Workflow,8 - Extreme (Chained Modals),2,timeout,90.01,63354,61600,393,1361,0,9,9,0,4,0,27.628,0,1,90,2bd77740fc8c732a
+Semantic only,litellm/deepseek-flash,wayagent,t9_keyboard,Basic,Advanced,2,pass,11.57,6430,5909,361,160,38016,6,5,0,4,0,0.423,0,0,90,2bd77740fc8c732a
+Semantic only,litellm/deepseek-flash,wayagent,t8_nested_workflow_chain,Workflow,8 - Extreme (Chained Modals),2,fail,28.28,18878,17298,1097,483,191360,16,15,0,13,0,1.473,0,1,90,2bd77740fc8c732a

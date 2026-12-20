@@ -7,6 +7,8 @@ import json
 import os
 import subprocess
 import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
+import threading
 import zipfile
 from pathlib import Path
 from xml.etree import ElementTree as ET
@@ -107,8 +109,8 @@ def validate(kind, data):
     return False
 
 
-def grade_artifact(kind, path):
-    res = ssh_run(f"if test -f {path}; then head -c 8388608 {path} | base64; fi")
+def grade_artifact(kind, path, exec_fn=ssh_run):
+    res = exec_fn(f"if test -f {path}; then head -c 8388608 {path} | base64; fi")
     res.check_returncode()
     try:
         ok = validate(kind, base64.b64decode(res.stdout))
@@ -151,17 +153,57 @@ def key(row):
 
 
 def main():
+    import argparse
     import fcntl
 
+    parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "--mode",
+        choices=("ssh", "podman"),
+        default=os.environ.get("WAYAGENT_BENCH_MODE", "ssh"),
+    )
+    parser.add_argument(
+        "--image",
+        default=os.environ.get("WAYAGENT_BENCH_IMAGE", "localhost/wayagent-bench:latest"),
+    )
+    parser.add_argument(
+        "--workers",
+        type=int,
+        default=int(os.environ.get("WAYAGENT_BENCH_WORKERS", "4")),
+    )
+    parser.add_argument("--log", type=Path, default=LOG)
+    parser.add_argument("--limit", type=int, default=0)
+    parser.add_argument("--models", nargs="+", default=None)
+    parser.add_argument("--tasks", nargs="+", default=None)
+    parser.add_argument("--report", action="store_true")
+    args = parser.parse_args()
+
     routes = json.loads((ROOT / "routes.json").read_text())
-    with LOG.open("a+") as f:
+    if args.models:
+        routes = {m: v for m, v in routes.items() if m in args.models}
+    log_path = args.log
+    do_report = args.report or (log_path.resolve() == LOG.resolve())
+
+    with log_path.open("a+") as f:
         fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
         f.seek(0)
-        old = [json.loads(line) for line in f]
+        old = [json.loads(line) for line in f if line.strip()]
         done = {key(r) for r in old if r["status"] != "infrastructure"}
-        check = ssh_run(
-            f"set -e; cd {REMOTE}; for cmd in Xvfb openbox scrot xdotool mousepad libreoffice inkscape; do command -v $cmd >/dev/null; done; python3 -c 'import gi._gi_cairo'; sha256sum advanced.py ../target/debug/wayagentd ../target/debug/wayagent-mcp"
+        preflight = (
+            f"set -e; cd {REMOTE}; "
+            "for cmd in Xvfb openbox scrot xdotool mousepad libreoffice inkscape; do command -v $cmd >/dev/null; done; "
+            "python3 -c 'import gi._gi_cairo'; "
+            "sha256sum advanced.py ../target/debug/wayagentd ../target/debug/wayagent-mcp"
         )
+        if args.mode == "podman":
+            check = subprocess.run(
+                ["podman", "run", "--rm", "--entrypoint", "/bin/sh", args.image, "-lc", preflight],
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+        else:
+            check = ssh_run(preflight)
         check.check_returncode()
         assert (
             check.stdout.split()[0]
@@ -172,29 +214,70 @@ def main():
         ).hexdigest()[:16]
         if any(r["version"] != version for r in old):
             raise RuntimeError("Archive previous campaign before changing fixtures")
-        failures = 0
-        for attempt in range(2):
-            for t, meta in matrix(routes):
-                if key(meta) in done:
-                    continue
-                limit = 240 if t["category"] == "Long horizon" else 90
-                print(meta, flush=True)
-                try:
-                    row = run_single(meta["backend"], meta["model"], t, limit, 81)
-                except (OSError, subprocess.SubprocessError, IndexError) as exc:
-                    row = dict(status="infrastructure", detail=type(exc).__name__)
-                row.update(meta, version=version, timeout_s=limit)
-                f.write(json.dumps(row) + "\n")
-                f.flush()
-                os.fsync(f.fileno())
-                if row["status"] != "infrastructure":
-                    done.add(key(meta))
-                    failures = 0
-                else:
-                    failures += 1
-                    if failures >= 6:
-                        raise RuntimeError("Six consecutive infrastructure errors")
-                time.sleep(2)
+        completed_count = 0
+        write_lock = threading.Lock()
+        report_lock = threading.Lock()
+
+        def refresh_report():
+            if not do_report:
+                return
+            with report_lock:
+                from report import main as generate_report
+                generate_report()
+
+        def execute(job):
+            t, meta = job
+            limit = 240 if t["category"] == "Long horizon" else 90
+            print(meta, flush=True)
+            try:
+                row = run_single(
+                    meta["backend"],
+                    meta["model"],
+                    t,
+                    limit,
+                    81,
+                    mode=args.mode,
+                    podman_image=args.image,
+                )
+            except (OSError, subprocess.SubprocessError, IndexError, RuntimeError) as exc:
+                row = dict(status="infrastructure", detail=f"{type(exc).__name__}: {exc}")
+            row.update(meta, version=version, timeout_s=limit, runner=args.mode)
+            print(
+                f"  -> {row.get('status')} {meta['backend']} {meta['model']} {meta['task_id']} "
+                f"({row.get('elapsed_s', '?')}s, steps={row.get('steps', '?')}, detail={row.get('detail', '')})",
+                flush=True,
+            )
+            return row
+
+        pending = [
+            (t, meta)
+            for t, meta in matrix(routes)
+            if key(meta) not in done and (not args.tasks or meta["task_id"] in args.tasks)
+        ]
+        if args.limit > 0:
+            pending = pending[: args.limit]
+        print(
+            f"Starting {len(pending)} jobs (mode={args.mode}, workers={args.workers}, version={version}, log={log_path})",
+            flush=True,
+        )
+        batch_size = max(1, args.workers)
+        for offset in range(0, len(pending), batch_size):
+            batch = pending[offset : offset + batch_size]
+            with ThreadPoolExecutor(max_workers=batch_size) as pool:
+                futures = [pool.submit(execute, job) for job in batch]
+                for future in as_completed(futures):
+                    row = future.result()
+                    with write_lock:
+                        f.write(json.dumps(row) + "\n")
+                        f.flush()
+                        os.fsync(f.fileno())
+                    completed_count += 1
+                    if row["status"] != "infrastructure":
+                        done.add(key(row))
+                    if completed_count % 10 == 0:
+                        threading.Thread(target=refresh_report, daemon=True).start()
+            refresh_report()
+        refresh_report()
 
 
 if __name__ == "__main__":

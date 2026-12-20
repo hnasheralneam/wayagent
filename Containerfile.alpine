@@ -1,0 +1,40 @@
+# Minimal rootless Wayagent runtime, built natively against musl.
+FROM docker.io/library/rust:1-alpine3.24 AS builder
+
+RUN apk add --no-cache build-base pkgconf pixman-dev libxkbcommon-dev wayland-dev
+
+# Pixman and xkbcommon are dynamically linked Alpine libraries.
+ENV RUSTFLAGS="-C target-feature=-crt-static" \
+    CARGO_PROFILE_RELEASE_STRIP=symbols
+
+WORKDIR /src
+COPY Cargo.toml ./
+COPY crates ./crates
+RUN cargo build --release --workspace
+
+FROM docker.io/library/alpine:3.24 AS runtime
+
+RUN apk add --no-cache dbus at-spi2-core gsettings-desktop-schemas \
+    pixman libxkbcommon xkeyboard-config libgcc ca-certificates \
+    && adduser -D -u 1000 wayagent
+
+COPY --from=builder /src/target/release/wayagentd /usr/local/bin/wayagentd
+COPY --from=builder /src/target/release/wayagent-launcher /usr/local/bin/wayagent-launcher
+COPY --from=builder /src/target/release/wayagent-mcp /usr/local/bin/wayagent-mcp
+COPY --from=builder /src/target/release/wayagent /usr/local/bin/wayagent
+
+USER wayagent
+WORKDIR /home/wayagent
+
+ENV LIBGL_ALWAYS_SOFTWARE=1 \
+    GSK_RENDERER=cairo \
+    GDK_BACKEND=wayland \
+    GDK_DEBUG=portals \
+    GTK_A11Y=atspi \
+    GTK_USE_PORTAL=1 \
+    GTK_MODULES=gail:atk-bridge \
+    QT_ACCESSIBILITY=1 \
+    ACCESSIBILITY_ENABLED=1 \
+    NO_AT_BRIDGE=0
+
+ENTRYPOINT ["/usr/local/bin/wayagentd"]

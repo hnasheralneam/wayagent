@@ -13,6 +13,15 @@ permissions:
 jobs:
   build-and-push:
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - variant: debian
+            file: ./Containerfile
+            suffix: ''
+          - variant: alpine
+            file: ./Containerfile.alpine
+            suffix: -alpine
     steps:
       - uses: actions/checkout@v4
 
@@ -28,17 +37,46 @@ jobs:
         uses: docker/metadata-action@v5
         with:
           images: ghcr.io/hnasheralneam/wayagent
+          flavor: latest=false
           tags: |
-            type=ref,event=tag
-            type=raw,value=latest,enable={{is_default_branch}}
-            type=sha,format=short
+            type=ref,event=tag,suffix=${{ matrix.suffix }}
+            type=raw,value=${{ matrix.variant }},enable={{is_default_branch}}
+            type=raw,value=latest,enable=${{ matrix.variant == 'debian' && github.ref_name == github.event.repository.default_branch }}
+            type=sha,format=short,suffix=${{ matrix.suffix }}
 
       - uses: docker/build-push-action@v6
         with:
           context: .
-          file: ./Containerfile
+          file: ${{ matrix.file }}
+          load: true
+          tags: wayagent:smoke
+          cache-from: type=gha,scope=${{ matrix.variant }}
+          cache-to: type=gha,scope=${{ matrix.variant }},mode=max
+
+      - name: Smoke test headless session
+        run: |
+          docker image inspect wayagent:smoke --format 'Image size in bytes {{.Size}}'
+          container=$(docker run -d wayagent:smoke --runtime-dir /tmp/rt)
+          trap 'docker logs "$container"; docker rm -f "$container"' EXIT
+          for attempt in {1..30}; do
+            if docker exec "$container" wayagent --socket /tmp/rt/wayagent.sock ctl state; then
+              break
+            fi
+            sleep 1
+          done
+          docker exec "$container" wayagent --socket /tmp/rt/wayagent.sock ctl state
+          docker logs "$container" 2>&1 | grep -F 'private AT-SPI2 bus ready'
+          docker logs "$container" 2>&1 | grep -F 'spawned private at-spi2-registryd'
+          docker exec "$container" test -x /usr/local/bin/wayagentd
+          docker exec "$container" test -x /usr/local/bin/wayagent-launcher
+          docker exec "$container" test -x /usr/local/bin/wayagent-mcp
+          docker exec "$container" test -x /usr/local/bin/wayagent
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ${{ matrix.file }}
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=${{ matrix.variant }}

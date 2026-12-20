@@ -37,11 +37,28 @@ pub struct ActiveTakeoverHandle {
 pub struct IpcContext {
     pub socket_path: PathBuf,
     pub cmd_tx: calloop::channel::Sender<CompositorCommand>,
-    pub event_tx: broadcast::Sender<ServerEvent>,
+    pub event_tx: crate::events::EventBus,
     pub session_env: BTreeMap<String, String>,
     pub a11y: Option<A11yBridge>,
     pub portal: Option<PortalManager>,
     pub takeover: Mutex<Option<ActiveTakeoverHandle>>,
+}
+
+/// Shared `desktop_wait` condition matching, used for both the replayed
+/// history and the live broadcast receiver.
+fn event_matches(condition: &WaitCondition, ev: &ServerEvent) -> bool {
+    match (condition, ev) {
+        (WaitCondition::Settled { window_id, .. }, ServerEvent::SurfaceSettled { window_id: wid, .. }) => wid == window_id,
+        (WaitCondition::WindowOpened { app_id }, ServerEvent::WindowOpened { app_id: a, .. }) => {
+            app_id.as_ref().map(|want| a.contains(want)).unwrap_or(true)
+        }
+        (WaitCondition::TreeChanged { window_id, since_rev }, ServerEvent::TreeChanged { window_id: wid, state_rev, .. }) => {
+            wid == window_id && since_rev.map(|r| *state_rev > r).unwrap_or(true)
+        }
+        (WaitCondition::PortalRequest, ServerEvent::PortalRequest { .. }) => true,
+        (WaitCondition::HumanTakeoverCompleted { session_id }, ServerEvent::HumanTakeoverCompleted { session_id: sid, .. }) => sid == session_id,
+        _ => false,
+    }
 }
 
 pub async fn run_ipc_server(ctx: Arc<IpcContext>) -> Result<()> {
@@ -895,7 +912,18 @@ async fn dispatch_message(
                     }
                 }
             }
+            // Subscribe first, then replay: an event sent in between lands in
+            // either `rx` or the history, never in neither.
             let mut rx = ctx.event_tx.subscribe();
+            if !matches!(&condition, WaitCondition::PortalRequest) {
+                // Portals replay their own pending queue above; every other
+                // condition can match events that fired before this wait started.
+                for ev in ctx.event_tx.history().into_iter().rev() {
+                    if event_matches(&condition, &ev) {
+                        return (ServerResponse::WaitResult { matched: true, event: Some(ev) }, None);
+                    }
+                }
+            }
             loop {
                 tokio::select! {
                     _ = &mut deadline => {
@@ -903,19 +931,7 @@ async fn dispatch_message(
                     }
                     res = rx.recv() => {
                         let Ok(ev) = res else { continue; };
-                        let matched = match (&condition, &ev) {
-                            (WaitCondition::Settled { window_id, .. }, ServerEvent::SurfaceSettled { window_id: wid, .. }) => wid == window_id,
-                            (WaitCondition::WindowOpened { app_id }, ServerEvent::WindowOpened { app_id: a, .. }) => {
-                                app_id.as_ref().map(|want| a.contains(want)).unwrap_or(true)
-                            }
-                            (WaitCondition::TreeChanged { window_id, since_rev }, ServerEvent::TreeChanged { window_id: wid, state_rev, .. }) => {
-                                wid == window_id && since_rev.map(|r| *state_rev > r).unwrap_or(true)
-                            }
-                            (WaitCondition::PortalRequest, ServerEvent::PortalRequest { .. }) => true,
-                            (WaitCondition::HumanTakeoverCompleted { session_id }, ServerEvent::HumanTakeoverCompleted { session_id: sid, .. }) => sid == session_id,
-                            _ => false,
-                        };
-                        if matched {
+                        if event_matches(&condition, &ev) {
                             return (ServerResponse::WaitResult { matched: true, event: Some(ev) }, None);
                         }
                     }

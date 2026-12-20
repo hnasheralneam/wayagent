@@ -27,7 +27,8 @@
 ```text
 wayagent/
 ├── Cargo.toml                      # Pinned workspace dependencies (Smithay 0.7.0, zbus 5, atspi 0.30, axum 0.8)
-├── Containerfile                   # Rootless Debian Trixie container (Mesa llvmpipe default, optional /dev/dri)
+├── Containerfile                   # Rootless Debian Trixie container (glibc)
+├── Containerfile.alpine            # Minimal rootless Alpine container (musl)
 ├── AGENTS.md                       # Quick-reference operational rules for AI agents
 ├── docs/
 │   ├── AGENT_GUIDE.md              # Dedicated agent playbook & exact tool/action recipes
@@ -106,14 +107,24 @@ wayagent-mcp --transport http --bind 127.0.0.1:8787 --socket /tmp/wayagent-rt/wa
 
 ### 5. Rootless Container
 
-```bash
-docker build -f Containerfile -t wayagent:latest .
+Both images run as uid 1000 and include the Pixman compositor, CLI, MCP server, private D-Bus and AT-SPI2 session. No host display sockets are required.
 
-# Optional GPU/GBM build:
+| Image (GHCR) | Base | Use |
+| --- | --- | --- |
+| `ghcr.io/hnasheralneam/wayagent:alpine` | Alpine 3.24 (musl) | Minimal base for applications installed via `apk` |
+| `ghcr.io/hnasheralneam/wayagent:debian` or `:latest` | Debian 13 (glibc) | General Linux application compatibility (prebuilt glibc apps) |
+
+Neither release image ships GUI toolkits, test fixtures, or desktop applications. Add the desired applications and their dependencies in a derived image (`apk` on Alpine, `apt` on Debian). By default both variants use CPU rendering. For Debian builds requiring Mesa/DRM/GBM libraries, enable the optional `drm-gbm` feature.
+
+```bash
+docker build -f Containerfile -t wayagent:debian .
+docker build -f Containerfile.alpine -t wayagent:alpine .
+
+# Optional Debian GPU/GBM build:
 docker build -f Containerfile --build-arg FEATURES=drm-gbm -t wayagent:gbm .
 
-# Run completely headless (uid=1000, zero host display sockets)
-docker run --rm -it wayagent:latest --runtime-dir /tmp/rt
+# Run the minimal headless image
+docker run --rm -it wayagent:alpine --runtime-dir /tmp/rt
 ```
 
 ---
