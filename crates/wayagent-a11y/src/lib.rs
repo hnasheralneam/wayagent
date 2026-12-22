@@ -28,6 +28,7 @@ const MAX_ACTIONS: i32 = 10;
 const MAX_TOOLTIP_CHARS: usize = 100;
 /// Longest plain text of a web page element, in characters.
 const MAX_TEXT_CHARS: usize = 400;
+const MAX_PAGE_CHARS: usize = 4000;
 /// How much of the end of a terminal is shown, in characters.
 const MAX_TERMINAL_CHARS: usize = 2000;
 /// Web pages with more elements than this are listed only as far as they are on screen.
@@ -603,7 +604,10 @@ impl A11yBridge {
                     | Role::DescriptionValue
                     | Role::Alert
                     | Role::Dialog
+                    | Role::Page
             );
+            // A page of a document viewer is one element.
+            let max = if role == Role::Page { MAX_PAGE_CHARS } else { MAX_TEXT_CHARS };
             if !name.trim().is_empty()
                 || !holds_text
                 || state_set.contains(State::Editable)
@@ -613,7 +617,7 @@ impl A11yBridge {
             }
             let proxy = proxy!(self, TextProxy, id)?;
             let len = proxy.character_count().await.ok()?;
-            let text = proxy.get_text(0, len.min(MAX_TEXT_CHARS as i32)).await.ok()?;
+            let text = proxy.get_text(0, len.min(max as i32)).await.ok()?;
             let text = one_line(text.replace('\u{fffc}', " ").trim());
             Some(text).filter(|t| !t.is_empty())
         };
@@ -841,6 +845,15 @@ impl A11yBridge {
         if let Some(bbox) = bbox.filter(|_| resolved.is_plain_button) {
             let (x, y) = bbox.center();
             return Some(ClickRefOutcome::FallbackClickPos(x, y));
+        }
+        let id = (resolved.bus_name.clone(), resolved.object_path.clone());
+        // "activate" of a row or cell reports success but selects nothing.
+        if let (Some(bbox), Some(proxy)) = (bbox, proxy!(self, AccessibleProxy, id)) {
+            if matches!(proxy.get_role().await, Ok(Role::TableCell)) {
+                let (dx, dy) = self.duplicated_offset(resolved).await;
+                let (x, y) = bbox.center();
+                return Some(ClickRefOutcome::FallbackClickPos(x - dx, y - dy));
+            }
         }
         let id = (resolved.bus_name.clone(), resolved.object_path.clone());
         let role = proxy!(self, AccessibleProxy, id)?.get_role().await.ok()?;

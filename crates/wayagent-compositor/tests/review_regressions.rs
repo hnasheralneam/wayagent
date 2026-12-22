@@ -567,6 +567,10 @@ fn dragging_scrolling_and_typing_after_a_shortcut_reach_the_application() {
     act(vec![Action::ClickRef { ref_id: other.ref_id, button: MouseButton::Right }]);
     wait_for("Pressed: button 3");
 
+    let row = find(&tree().unwrap().nodes, "second.txt").unwrap();
+    act(vec![click_ref(&row)]);
+    wait_for("Selected: second.txt");
+
     let address = "http://127.0.0.1:8000/a-path/that-is-longer-than-one-piece?q=1";
     act(vec![
         Action::PressKey { keysym: "ctrl+l".into(), modifiers: vec![] },

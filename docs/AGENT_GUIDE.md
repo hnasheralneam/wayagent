@@ -46,14 +46,16 @@ Every element in `actions[]` uses `"op"` as its discriminator:
 ```json
 { "op": "click_ref", "ref_id": "r5", "button": "left" }
 ```
-Executes AT-SPI2 `DoAction` (`click`/`activate`/`press`) directly. Elements without such an action (list items, text fields) are clicked at their current on-screen center.
+Executes AT-SPI2 `DoAction` (`click`/`activate`/`press`) directly. Elements without such an action (list items, text fields) are clicked at their current on-screen center, after scrolling them into view if they are on a longer page. `"button": "right"` opens context menus.
+
+An option of a closed dropdown opens the list first. If that changes the window you get `ERR_STALE_STATE` or `ERR_INVALID_ACTION`: read the state again and click the option in the open list.
 
 ### Type or Replace Text
 ```json
 { "op": "type_text", "ref_id": "r2", "text": "WayAgent-Bench-42", "replace": true, "submit": false }
 ```
 - **Always set `"replace": true`** when replacing pre-filled input text. With `"replace": false`, text is appended to the existing value.
-- Multi-line, non-ASCII, or `> 16` character strings are pasted via the Wayland clipboard (`Ctrl+V` / `Ctrl+Shift+V` for terminals) when they cannot be set directly. `ERR_TIMEOUT` means nothing accepted the paste: focus a text field first.
+- Without `ref_id`, text goes to whatever has the focus, as key presses. Multi-line, non-ASCII or very long text (over 256 characters) is pasted instead. `ERR_TIMEOUT` means nothing accepted the paste: focus a text field first.
 
 ### Click Coordinates (Canvas / Fallback)
 ```json
@@ -69,7 +71,7 @@ Executes AT-SPI2 `DoAction` (`click`/`activate`/`press`) directly. Elements with
 ```json
 { "op": "press_key", "keysym": "s", "modifiers": ["ctrl"] }
 ```
-Modifiers: `"ctrl"`, `"alt"`, `"shift"`, `"super"`. Common keysyms: `"Return"`, `"Tab"`, `"Escape"`, `"BackSpace"`, `"space"`.
+The short form `{ "op": "press_key", "keysym": "ctrl+s" }` works too. Modifiers: `"ctrl"`, `"alt"`, `"shift"`, `"super"`. Common keysyms: `"Return"`, `"Tab"`, `"Escape"`, `"BackSpace"`, `"space"`.
 
 ### Scroll / Short Wait
 ```json
@@ -121,6 +123,16 @@ wayagent ctl wait '{"condition":{"condition":"portal_request"}}'
 
 ### Tabs & Multi-View UIs
 - When switching tabs (e.g., `GtkNotebook`), click the tab ref first, then call `desktop_state` again — newly revealed controls get fresh `ref_id`s and updated `bbox` coordinates.
+
+### Web browsers
+- To open an address, send one batch: `press_key ctrl+l`, `type_text` with the URL, `press_key Return`. Pages need a moment to load: `desktop_wait` for `tree_changed` or `settled`, then `desktop_state`.
+- `[long page: only what is on screen is listed ...]` means there is more: `scroll` by `dy: 600` over the page and read the state again.
+- Date fields: click the month and type the digits (`12252026`), or pick the day if a calendar opens.
+- Drag-and-drop works with one `drag` between the centers of the two elements (`include_bboxes: true` gives positions).
+- Prompts such as "Save password?" take the keyboard; `press_key Escape` closes them.
+
+### File managers
+Some icon views list no files. Switch to the list view (`press_key ctrl+2` in Thunar) or use `desktop_snapshot`.
 
 ### Field contents
 - Text fields show up to 200 characters as `value="..."`. A longer field also has `value_len`. Password fields show only `value_len`; their contents are never read.

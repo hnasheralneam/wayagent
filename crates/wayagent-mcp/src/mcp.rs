@@ -126,7 +126,7 @@ pub fn tool_definitions() -> Value {
                                     "required": ["op", "text"],
                                     "properties": {
                                         "op": { "const": "type_text" },
-                                        "ref_id": { "type": "string", "description": "Optional target text field ref_id (e.g. 'r2')." },
+                                        "ref_id": { "type": "string", "description": "Target text field (e.g. 'r2'). Without it, text goes to whatever has the focus." },
                                         "text": { "type": "string" },
                                         "replace": { "type": "boolean", "default": false, "description": "If true, selects all existing text and replaces it." },
                                         "submit": { "type": "boolean", "default": false }
@@ -137,7 +137,7 @@ pub fn tool_definitions() -> Value {
                                     "required": ["op", "keysym"],
                                     "properties": {
                                         "op": { "const": "press_key" },
-                                        "keysym": { "type": "string", "description": "XKB keysym name (e.g. 'Return', 'Tab', 'Escape')." },
+                                        "keysym": { "type": "string", "description": "Key or shortcut, e.g. 'Return', 'Tab', 'Escape', 'a', 'ctrl+s'." },
                                         "modifiers": { "type": "array", "items": { "type": "string", "enum": ["ctrl", "alt", "shift", "super"] } }
                                     }
                                 },

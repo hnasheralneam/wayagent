@@ -34,6 +34,15 @@ def on_scroll(_widget, event):
 
 wheel.connect("scroll-event", on_scroll)
 
+files = Gtk.ListStore(str)
+for name in ("first.txt", "second.txt"):
+    files.append([name])
+listing = Gtk.TreeView(model=files, width_request=200)
+listing.append_column(Gtk.TreeViewColumn("Name", Gtk.CellRendererText(), text=0))
+listing.get_selection().connect(
+    "changed", lambda sel: sel.get_selected()[1] and dropped.set_text("Selected: " + files[sel.get_selected()[1]][0])
+)
+
 # Opens a field some time after the shortcut, as browsers do with their address bar.
 entry = Gtk.Entry()
 entry.get_accessible().set_name("Address")
@@ -57,6 +66,7 @@ for widget, x, y in (
     (wheel, 20, 160),
     (scrolled, 20, 240),
     (other, 20, 280),
+    (listing, 300, 160),
     (entry, 20, 330),
 ):
     fixed.put(widget, x, y)

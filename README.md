@@ -44,6 +44,7 @@ wayagent/
 │   ├── wayagent-takeover/          # On-demand axum WS tile streamer + embedded HTML5 canvas viewer
 │   └── wayagent-mcp/               # Thin 7-tool MCP server (`wayagent-mcp`) + `wayagent ctl` CLI
 ├── tests/
+│   ├── browser/                    # Chromium, Firefox and WebKitGTK suite (containers, see its README)
 │   └── fixtures/gtk4-fixture/      # Minimal Rust/GTK4 test app (Entry, Save portal, SIGUSR1 modal, canvas)
 └── benchmarks/                     # 32-task desktop suite, regular Xvfb baseline MCP, runners & raw JSON results
 ```
