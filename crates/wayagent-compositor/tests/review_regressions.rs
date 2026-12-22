@@ -510,3 +510,63 @@ fn state_does_not_vouch_for_a_window_it_does_not_list() {
         }
     });
 }
+
+/// Drag-and-drop needs the pointer to take its time, wheels report whole notches, and text
+/// after a shortcut must wait for the field that the shortcut opens.
+#[test]
+fn dragging_scrolling_and_typing_after_a_shortcut_reach_the_application() {
+    fn find(nodes: &[A11yNode], name: &str) -> Option<A11yNode> {
+        nodes.iter().find_map(|n| (n.name == name).then(|| n.clone()).or_else(|| find(&n.children, name)))
+    }
+    let d = Daemon::start("pointer", &[]);
+    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fixtures/gtk3_pointer.py");
+    let cmd = vec!["/usr/bin/python3".into(), script.into()];
+    d.call(ClientMessage::LaunchApp { cmd, env: Default::default() });
+    let tree = || match d.call(ClientMessage::GetState { window_id: None, include_bboxes: true }) {
+        ServerResponse::State { trees, .. } => trees.into_iter().find(|t| t.title == "Pointer"),
+        other => panic!("expected state, got {other:?}"),
+    };
+    poll("window", || tree().filter(|t| t.compact_text.contains("Tray")));
+    let center = |name: &str| {
+        let node = find(&tree().unwrap().nodes, name).unwrap_or_else(|| panic!("no {name}"));
+        node.bbox.expect("bbox").center()
+    };
+    let act = |actions: Vec<Action>| {
+        let window_id = tree().unwrap().window_id;
+        match d.call(ClientMessage::ExecuteBatch {
+            window_id,
+            expected_rev: d.stable_rev(),
+            actions,
+            wait_settle_ms: Some(200),
+            return_dirty_crop: false,
+        }) {
+            ServerResponse::BatchResult { .. } => {}
+            other => panic!("{other:?}"),
+        }
+    };
+    let wait_for = |text: &str| {
+        let shown = || tree().unwrap().compact_text;
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !shown().contains(text) {
+            assert!(Instant::now() < deadline, "no {text:?} in {}", shown());
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+
+    let ((x1, y1), (x2, y2)) = (center("Card"), center("Tray"));
+    act(vec![Action::Drag { x1, y1, x2, y2, button: MouseButton::Left }]);
+    wait_for("Dropped: card");
+
+    let (x, y) = center("Wheel");
+    act(vec![Action::Scroll { x, y, dx: 0.0, dy: 360.0 }]);
+    wait_for("Scrolled: 3");
+    act(vec![Action::Scroll { x, y, dx: 0.0, dy: -120.0 }]);
+    wait_for("Scrolled: 2");
+
+    let address = "http://127.0.0.1:8000/a-path/that-is-longer-than-one-piece?q=1";
+    act(vec![
+        Action::PressKey { keysym: "ctrl+l".into(), modifiers: vec![] },
+        Action::TypeText { ref_id: None, text: address.into(), replace: false, submit: false },
+    ]);
+    wait_for(address);
+}

@@ -34,10 +34,10 @@ const DRAG_STEPS: u32 = 18;
 /// How long a drag takes, with a margin for the timer.
 pub const DRAG_TIME: Duration = Duration::from_millis(25 * 18 + 100);
 
-const PIXELS_PER_NOTCH: f64 = 100.0;
+const PIXELS_PER_NOTCH: f64 = 120.0;
 const MAX_NOTCHES: f64 = 200.0;
 /// What a Wayland wheel reports for one notch.
-const WHEEL_NOTCH_VALUE: f64 = 15.0;
+const WHEEL_NOTCH_VALUE: f64 = 10.0;
 
 /// How much text goes out as key presses in one step.
 pub const MAX_KEYED_CHARS: usize = 16;
@@ -354,10 +354,11 @@ fn inject_scroll(
     };
     move_pointer(state, window, (x, y));
     let time = state.start_time.elapsed().as_millis() as u32;
-    // One frame per notch, like a real wheel: Firefox ignores a single large step.
+    // One frame per notch, like a real wheel: Firefox ignores a single large step. They share
+    // a time stamp, or Firefox takes each for two.
     let (across, down) = (wheel_notches(dx), wheel_notches(dy));
     for notch in 0..across.abs().max(down.abs()) {
-        let mut frame = AxisFrame::new(time + 1 + notch as u32).source(AxisSource::Wheel);
+        let mut frame = AxisFrame::new(time + 1).source(AxisSource::Wheel);
         for (axis, notches) in [(Axis::Horizontal, across), (Axis::Vertical, down)] {
             if notch < notches.abs() {
                 frame = frame
@@ -370,7 +371,7 @@ fn inject_scroll(
     }
 }
 
-/// Applications scroll by 50 to 120 pixels per notch.
+/// Applications scroll by 75 to 120 pixels per notch.
 fn wheel_notches(pixels: f64) -> i32 {
     if pixels.abs() <= f64::EPSILON {
         return 0;
@@ -553,7 +554,7 @@ mod tests {
 
     #[test]
     fn scroll_distances_become_whole_notches() {
-        let cases = [(0.0, 0), (5.0, 1), (-5.0, -1), (120.0, 1), (-600.0, -6), (1e9, 200)];
+        let cases = [(0.0, 0), (5.0, 1), (-5.0, -1), (120.0, 1), (-600.0, -5), (1e9, 200)];
         for (pixels, notches) in cases {
             assert_eq!(wheel_notches(pixels), notches, "{pixels}");
         }

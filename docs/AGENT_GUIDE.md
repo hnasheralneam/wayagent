@@ -76,7 +76,7 @@ Modifiers: `"ctrl"`, `"alt"`, `"shift"`, `"super"`. Common keysyms: `"Return"`, 
 { "op": "scroll", "x": 400, "y": 300, "dx": 0.0, "dy": 120.0 }
 { "op": "wait_ms", "ms": 250 }
 ```
-`dx`/`dy` are roughly pixels: `600` is most of a screen, `100` one notch of a mouse wheel.
+`dx`/`dy` are roughly pixels: `600` is most of a screen, `120` one notch of a mouse wheel.
 
 *(Note: `wait_ms` is capped at `10000` ms. For longer waits, use `desktop_wait`.)*
 

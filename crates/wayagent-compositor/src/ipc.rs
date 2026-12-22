@@ -1226,6 +1226,7 @@ const MAX_KEYED_TEXT: usize = 256;
 /// Browsers pass the text on to another process before it appears.
 const PASTE_INSERT_DELAY: Duration = Duration::from_millis(200);
 
+const ARRIVE_TO_SCROLL_DELAY: Duration = Duration::from_millis(50);
 const SHORTCUT_TO_TEXT_DELAY: Duration = Duration::from_millis(300);
 
 /// Leaves a portal request time to arrive first.
@@ -1336,6 +1337,14 @@ impl Batch<'_> {
                     self.pending.push((drag, true));
                     self.flush().await?;
                     tokio::time::sleep(crate::input::DRAG_TIME).await;
+                }
+                Action::Scroll { x, y, dx, dy } => {
+                    // Firefox loses a scroll that comes along with the pointer's arrival.
+                    let arrive = Action::Scroll { x, y, dx: 0.0, dy: 0.0 };
+                    self.pending.push((arrive, false));
+                    self.flush().await?;
+                    tokio::time::sleep(ARRIVE_TO_SCROLL_DELAY).await;
+                    self.pending.push((Action::Scroll { x, y, dx, dy }, true));
                 }
                 other => self.pending.push((other, true)),
             }

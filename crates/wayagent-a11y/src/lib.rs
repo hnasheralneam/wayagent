@@ -501,14 +501,19 @@ impl A11yBridge {
     /// A page drawn by another process gives positions relative to itself. Remember where
     /// the application shows it, for [`Self::extents`].
     async fn locate_embedded(&self, node: &mut RawNode, parent: &RawNode) {
-        let (Some(at), Some(own)) =
-            (self.extents(&parent.id).await, self.reported_extents(&node.id).await)
-        else {
-            return;
+        // Containers inside the page move as it scrolls, so its own position says nothing,
+        // unless it is that of the parent: then it is relative to the window already.
+        let outer = self.embedded_origins.read().await.get(&parent.id.0).copied();
+        let (dx, dy) = match outer {
+            Some(origin) => origin,
+            None => {
+                let Some(at) = self.extents(&parent.id).await else { return };
+                let same_place = self.reported_extents(&node.id).await == Some(at);
+                if same_place { (0, 0) } else { (at.x, at.y) }
+            }
         };
-        let origin = (at.x - own.x, at.y - own.y);
-        self.embedded_origins.write().await.insert(node.id.0.clone(), origin);
-        node.bbox = node.bbox.and(Some(Rect { x: at.x, y: at.y, ..own }));
+        self.embedded_origins.write().await.insert(node.id.0.clone(), (dx, dy));
+        node.bbox = node.bbox.map(|b| Rect { x: b.x + dx, y: b.y + dy, ..b });
     }
 
     /// WebKitGTK never answers a request for the whole list, but does name single actions.

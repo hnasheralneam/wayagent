@@ -153,6 +153,11 @@ def key(row):
     return tuple(row[k] for k in ("model", "backend", "task_id", "rep"))
 
 
+def never_answered(row):
+    """The endpoint stalled: the run says nothing about the model or the desktop."""
+    return row.get("stopped") == "wall" and not row.get("steps") and not row.get("generated_tokens")
+
+
 def main():
     import argparse
     import fcntl
@@ -176,6 +181,12 @@ def main():
     parser.add_argument("--limit", type=int, default=0)
     parser.add_argument("--models", nargs="+", default=None)
     parser.add_argument("--tasks", nargs="+", default=None)
+    parser.add_argument(
+        "--limit-scale",
+        type=int,
+        default=1,
+        help="multiply the time limits, to see how runs end when they are not cut off (use a separate --log)",
+    )
     parser.add_argument("--report", action="store_true", help="rebuild the public results afterwards")
     args = parser.parse_args()
 
@@ -189,6 +200,8 @@ def main():
         fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
         f.seek(0)
         old = [json.loads(line) for line in f if line.strip()]
+        if any(r["limit_s"] not in (90 * args.limit_scale, 240 * args.limit_scale) for r in old):
+            raise RuntimeError("Use a separate --log for each --limit-scale")
         done = {key(r) for r in old if r["status"] != "infrastructure"}
         preflight = (
             f"set -e; cd {REMOTE}; "
@@ -218,7 +231,7 @@ def main():
 
         def execute(job):
             t, meta = job
-            limit = 240 if t["category"] == "Long horizon" else 90
+            limit = (240 if t["category"] == "Long horizon" else 90) * args.limit_scale
             print(meta, flush=True)
             try:
                 row = run_single(
@@ -232,6 +245,8 @@ def main():
                 )
             except (OSError, subprocess.SubprocessError, IndexError, RuntimeError) as exc:
                 row = dict(status="infrastructure", detail=f"{type(exc).__name__}: {exc}")
+            if never_answered(row):
+                row.update(status="infrastructure", detail="the model endpoint never answered")
             row.update(meta, version=version, limit_s=limit, runner=args.mode)
             print(
                 f"  -> {row.get('status')} {meta['backend']} {meta['model']} {meta['task_id']} "
