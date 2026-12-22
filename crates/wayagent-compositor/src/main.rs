@@ -53,6 +53,21 @@ fn main() -> Result<()> {
         .init();
 
     let args = Args::parse();
+
+    // Reap session buses orphaned by earlier SIGKILLed wayagentd/launcher
+    // parents (PR_SET_PDEATHSIG is cleared by the SELinux domain transition on
+    // dbus-daemon exec, so the parent-death net cannot be relied on).
+    let sweep = wayagent_launcher::sweep_orphaned_sessions();
+    if sweep.groups_killed > 0 || sweep.stale_dirs_removed > 0 {
+        info!(
+            orphaned_buses = sweep.orphaned_buses,
+            groups_killed = sweep.groups_killed,
+            processes_killed = sweep.processes_killed,
+            stale_dirs_removed = sweep.stale_dirs_removed,
+            "swept orphaned wayagent sessions"
+        );
+    }
+
     let takeover_config = wayagent_takeover::TakeoverConfig::new(
         args.takeover_bind,
         args.takeover_public_url.clone(),

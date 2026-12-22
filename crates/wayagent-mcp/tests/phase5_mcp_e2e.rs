@@ -15,10 +15,12 @@ struct McpSession {
 
 impl Drop for McpSession {
     fn drop(&mut self) {
-        let _ = self.mcp.kill();
-        let _ = self.mcp.wait();
-        let _ = self.daemon.kill();
-        let _ = self.daemon.wait();
+        // SIGTERM first so wayagentd runs its isolated-session teardown (private
+        // bus, AT-SPI, activated services); SIGKILL only as escalation. An instant
+        // SIGKILL orphans the session bus: the SELinux domain transition on
+        // dbus-daemon exec clears PR_SET_PDEATHSIG (see terminate_child_gracefully).
+        wayagent_launcher::terminate_child_gracefully(&mut self.mcp, Duration::from_secs(5));
+        wayagent_launcher::terminate_child_gracefully(&mut self.daemon, Duration::from_secs(5));
         let _ = std::fs::remove_dir_all(&self.runtime_dir);
     }
 }

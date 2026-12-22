@@ -154,8 +154,11 @@ impl Daemon {
 
 impl Drop for Daemon {
     fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        // SIGTERM first so wayagentd runs its isolated-session teardown (private
+        // bus, AT-SPI, activated services); SIGKILL only as escalation. An instant
+        // SIGKILL orphans the session bus: the SELinux domain transition on
+        // dbus-daemon exec clears PR_SET_PDEATHSIG (see terminate_child_gracefully).
+        wayagent_launcher::terminate_child_gracefully(&mut self.child, Duration::from_secs(5));
         let _ = std::fs::remove_dir_all(&self.dir);
     }
 }

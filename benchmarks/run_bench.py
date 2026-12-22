@@ -157,7 +157,8 @@ def run_single(model: str, task: dict, timeout_s: int) -> dict:
     finally:
         shutil.rmtree(workdir, ignore_errors=True)
         ssh_run(
-            f"kill -TERM {dpid} 2>/dev/null || true; sleep 0.2; "
+            f"kill -TERM {dpid} 2>/dev/null || true; "
+            f"timeout 10 tail --pid={dpid} -f /dev/null 2>/dev/null; "
             f"kill -KILL {dpid} 2>/dev/null || true; rm -rf {rt_dir} {out_file}"
         )
 

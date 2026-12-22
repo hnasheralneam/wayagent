@@ -27,6 +27,7 @@ tracing-subscriber.workspace = true
 wayagent-proto.workspace = true
 
 [dev-dependencies]
+wayagent-launcher.workspace = true
 futures-util.workspace = true
 tokio-tungstenite.workspace = true
 url.workspace = true

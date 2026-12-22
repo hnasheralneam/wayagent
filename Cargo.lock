@@ -2399,6 +2399,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "url",
+ "wayagent-launcher",
  "wayagent-proto",
 ]
 

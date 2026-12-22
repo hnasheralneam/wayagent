@@ -143,6 +143,18 @@ impl IsolatedSession {
         if let Some(mut child) = self.dbus_child.take() {
             terminate_process_group(&mut child);
         }
+        // D-Bus activated helpers such as dconf-service detach from our process
+        // group (reparenting to systemd --user on the host), so killing the bus
+        // process group alone is not a guarantee. Reap any stragglers that still
+        // carry this private session's bus address in their environment.
+        let mut markers = vec![format!(
+            "DBUS_SESSION_BUS_ADDRESS={}",
+            self.env_config.dbus_session_bus_address
+        )];
+        if let Some(addr) = &self.env_config.at_spi_bus_address {
+            markers.push(format!("AT_SPI_BUS_ADDRESS={addr}"));
+        }
+        terminate_session_clients(&markers);
         if self.runtime_dir_owned {
             let _ = fs::remove_dir_all(&self.env_config.xdg_runtime_dir);
         }
@@ -155,6 +167,10 @@ impl Drop for IsolatedSession {
     }
 }
 
+/// Set on the private bus, and so inherited by the services it activates. The
+/// orphan sweep only ever signals processes that carry it.
+const SESSION_MARKER: &str = "WAYAGENT_PRIVATE_SESSION";
+
 fn spawn_private_dbus(runtime_dir: &Path) -> Result<(Child, String)> {
     let mut cmd = Command::new("dbus-daemon");
     cmd.args([
@@ -164,6 +180,7 @@ fn spawn_private_dbus(runtime_dir: &Path) -> Result<(Child, String)> {
         "--print-address=1",
     ])
     .env("XDG_RUNTIME_DIR", runtime_dir)
+    .env(SESSION_MARKER, "1")
     .env_remove("DBUS_SESSION_BUS_ADDRESS")
     .env_remove("DISPLAY")
     .env_remove("WAYLAND_DISPLAY")
@@ -171,7 +188,10 @@ fn spawn_private_dbus(runtime_dir: &Path) -> Result<(Child, String)> {
     .stdout(Stdio::piped())
     .stderr(Stdio::null());
 
-    configure_child_pdeathsig(&mut cmd);
+    // If the owner dies abruptly (even during startup), SIGKILL guarantees the
+    // private bus cannot outlive the session. Client helpers exit when the bus
+    // socket closes.
+    configure_child_pdeathsig_with_signal(&mut cmd, libc::SIGKILL);
 
     let mut child = cmd.spawn().context("spawn dbus-daemon")?;
     let stdout = child
@@ -238,7 +258,7 @@ fn spawn_at_spi(launcher_bin: &Path, cfg: &SessionEnvConfig) -> Result<Child> {
         .stdout(Stdio::null())
         .stderr(Stdio::null());
 
-    configure_child_pdeathsig(&mut cmd);
+    configure_child_pdeathsig_with_signal(&mut cmd, libc::SIGKILL);
     cmd.spawn().context("spawn at-spi-bus-launcher")
 }
 
@@ -270,7 +290,7 @@ fn spawn_registryd(bin: &Path, cfg: &SessionEnvConfig) -> Result<Child> {
         cmd.env("AT_SPI_BUS_ADDRESS", addr);
     }
 
-    configure_child_pdeathsig(&mut cmd);
+    configure_child_pdeathsig_with_signal(&mut cmd, libc::SIGKILL);
     cmd.spawn().context("spawn at-spi2-registryd")
 }
 
@@ -413,6 +433,14 @@ fn verify_and_chmod_dir_nofollow(dir: &Path) -> Result<()> {
 
 #[cfg(target_os = "linux")]
 pub fn configure_child_pdeathsig(cmd: &mut Command) {
+    configure_child_pdeathsig_with_signal(cmd, libc::SIGTERM);
+}
+
+/// Like [`configure_child_pdeathsig`], but lets session infrastructure choose a
+/// stronger parent-death signal (SIGKILL for private buses/helpers that must not
+/// outlive the session).
+#[cfg(target_os = "linux")]
+pub fn configure_child_pdeathsig_with_signal(cmd: &mut Command, sig: libc::c_int) {
     use std::os::unix::process::CommandExt;
     let parent_pid = unsafe { libc::getpid() };
     unsafe {
@@ -421,13 +449,13 @@ pub fn configure_child_pdeathsig(cmd: &mut Command) {
             if libc::setpgid(0, 0) != 0 {
                 return Err(std::io::Error::last_os_error());
             }
-            // Ask kernel to SIGTERM this child if the parent dies unexpectedly.
-            if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM) != 0 {
+            // Ask kernel to signal this child if the parent dies unexpectedly.
+            if libc::prctl(libc::PR_SET_PDEATHSIG, sig) != 0 {
                 return Err(std::io::Error::last_os_error());
             }
             // Guard against the fork-to-prctl parent-death race.
             if libc::getppid() != parent_pid {
-                libc::raise(libc::SIGTERM);
+                libc::raise(sig);
                 return Err(std::io::Error::new(
                     std::io::ErrorKind::BrokenPipe,
                     "parent exited before exec",
@@ -440,6 +468,85 @@ pub fn configure_child_pdeathsig(cmd: &mut Command) {
 
 #[cfg(not(target_os = "linux"))]
 pub fn configure_child_pdeathsig(_cmd: &mut Command) {}
+
+#[cfg(not(target_os = "linux"))]
+pub fn configure_child_pdeathsig_with_signal(_cmd: &mut Command, _sig: i32) {}
+
+/// Terminate any leftover processes whose environment still points at one of the
+/// private session buses. D-Bus activated helpers (notably dconf-service) can
+/// double-fork/setsid and escape both our process group and our child tree.
+#[cfg(target_os = "linux")]
+fn terminate_session_clients(env_markers: &[String]) {
+    if env_markers.is_empty() {
+        return;
+    }
+    let self_pid = std::process::id() as libc::pid_t;
+    let parent_pid = unsafe { libc::getppid() };
+    let mut pids: Vec<libc::pid_t> = Vec::new();
+    if let Ok(entries) = fs::read_dir("/proc") {
+        for entry in entries.flatten() {
+            let Some(pid) = entry
+                .file_name()
+                .to_str()
+                .and_then(|name| name.parse::<libc::pid_t>().ok())
+            else {
+                continue;
+            };
+            if pid <= 1 || pid == self_pid || pid == parent_pid {
+                continue;
+            }
+            let Ok(environ) = fs::read(entry.path().join("environ")) else {
+                continue;
+            };
+            let matches = environ.split(|byte| *byte == 0).any(|entry| {
+                std::str::from_utf8(entry)
+                    .map(|kv| env_markers.iter().any(|marker| marker == kv))
+                    .unwrap_or(false)
+            });
+            if matches {
+                pids.push(pid);
+            }
+        }
+    }
+    if pids.is_empty() {
+        return;
+    }
+    for pid in &pids {
+        unsafe {
+            libc::kill(*pid, libc::SIGTERM);
+        }
+    }
+    for _ in 0..20 {
+        if pids.iter().all(|pid| !process_is_alive(*pid)) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    for pid in &pids {
+        unsafe {
+            libc::kill(*pid, libc::SIGKILL);
+        }
+    }
+}
+
+/// A zombie still answers `kill(pid, 0)` with success but holds no resources.
+#[cfg(target_os = "linux")]
+fn process_is_alive(pid: libc::pid_t) -> bool {
+    if unsafe { libc::kill(pid, 0) } != 0 {
+        return false;
+    }
+    match fs::read_to_string(format!("/proc/{pid}/stat")) {
+        Ok(stat) => stat
+            .rsplit_once(')')
+            .and_then(|(_, rest)| rest.split_whitespace().next())
+            .map(|state| state != "Z")
+            .unwrap_or(false),
+        Err(_) => false,
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn terminate_session_clients(_env_markers: &[String]) {}
 
 /// Terminate a process group (`-pgid`) with SIGTERM, waiting until both the direct child
 /// (if provided) and all descendants in the process group have exited, escalating to SIGKILL
@@ -499,6 +606,271 @@ pub fn terminate_process_group(child: &mut Child) {
     terminate_process_group_pid(pid, Some(child));
 }
 
+/// Terminate a direct child gracefully: SIGTERM first, wait up to `grace` for
+/// it to exit on its own, then escalate to SIGKILL and reap.
+///
+/// Only the child PID is signaled (never its process group): test harnesses
+/// spawn `wayagentd` inside their own process group, and `wayagentd`'s SIGTERM
+/// handler tears down its isolated session (private bus, AT-SPI launcher,
+/// registryd, and their D-Bus-activated services) via `IsolatedSession::shutdown`.
+///
+/// This must be preferred over an instant `Child::kill()` (SIGKILL): on
+/// SIGKILL the destructor never runs, and the PR_SET_PDEATHSIG safety net is
+/// unreliable — on SELinux-enforcing systems the exec of `dbus-daemon`
+/// transitions to the dbusd_t domain and the kernel clears `pdeath_signal` on
+/// such LSM-unsafe execs, so the orphaned bus and its activated services
+/// (e.g. dconf-service) survive and reparent to the user's systemd --user.
+pub fn terminate_child_gracefully(child: &mut Child, grace: Duration) {
+    #[cfg(target_os = "linux")]
+    {
+        let pid = child.id() as libc::pid_t;
+        unsafe {
+            let _ = libc::kill(pid, libc::SIGTERM);
+        }
+        let deadline = std::time::Instant::now() + grace;
+        loop {
+            match child.try_wait() {
+                Ok(Some(_)) | Err(_) => return,
+                Ok(None) => {}
+            }
+            if std::time::Instant::now() >= deadline {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = grace;
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn bus_is_orphaned(ppid: u32, parent_cmdline: std::io::Result<Vec<u8>>) -> bool {
+    match parent_cmdline {
+        // The parent is outside this PID namespace: nothing is known about it.
+        _ if ppid == 0 => false,
+        Ok(cmd) => !String::from_utf8_lossy(&cmd).contains("wayagent"),
+        Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+    }
+}
+
+/// `wayagent-` plus the 16 hex digits that `prepare_runtime_dir` generates.
+#[cfg(target_os = "linux")]
+fn is_generated_runtime_dir(name: &str) -> bool {
+    name.strip_prefix("wayagent-")
+        .is_some_and(|id| id.len() == 16 && id.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+/// Result of [`sweep_orphaned_sessions`].
+#[derive(Debug, Default)]
+pub struct SweepReport {
+    pub orphaned_buses: usize,
+    pub groups_killed: usize,
+    pub processes_killed: usize,
+    pub stale_dirs_removed: usize,
+}
+
+/// Sweep up orphaned isolated-session processes left behind when a
+/// `wayagentd`/`wayagent-launcher` parent was SIGKILLed.
+///
+/// Background: each isolated session spawns a private `dbus-daemon` (exact
+/// argv `dbus-daemon --session --nofork --nopidfile --print-address=1`) in its
+/// own process group, plus D-Bus-activated services (dconf-service, at-spi)
+/// in the same group. When the parent is SIGKILLed, `Drop` never runs and the
+/// PR_SET_PDEATHSIG net is unreliable (see [`terminate_child_gracefully`]), so
+/// the whole group is reparented to the user's systemd --user and leaks.
+///
+/// Safety rules:
+/// - Only processes that carry [`SESSION_MARKER`] in their environment are
+///   considered, so other programs' private buses are never touched.
+/// - A private bus is orphaned only when its parent is known not to be a
+///   wayagent process. PID 1 gets no special treatment: in a container
+///   `wayagentd` itself is PID 1.
+/// - Activated services (dconf-service, at-spi*) are only killed when their
+///   process-group leader is dead.
+/// - The caller's own process group is never signaled.
+///
+/// Also removes runtime directories that wayagent generated itself
+/// (`/tmp/wayagent-<16 hex digits>`), older than 5 minutes, whose socket
+/// refuses connections. Directories named by the user are kept: they can hold
+/// application profiles.
+#[cfg(target_os = "linux")]
+pub fn sweep_orphaned_sessions() -> SweepReport {
+    use std::collections::BTreeSet;
+    use std::os::unix::net::UnixStream;
+
+    let mut report = SweepReport::default();
+    let self_pgrp = unsafe { libc::getpgrp() } as u32;
+
+    struct ProcInfo {
+        pid: u32,
+        ppid: u32,
+        pgrp: u32,
+        argv: Vec<String>,
+    }
+
+    fn read_proc(pid: u32) -> Option<ProcInfo> {
+        let base = format!("/proc/{pid}");
+        let cmdline = std::fs::read(format!("{base}/cmdline")).ok()?;
+        let argv: Vec<String> = cmdline
+            .split(|&b| b == 0)
+            .filter(|s| !s.is_empty())
+            .map(|s| String::from_utf8_lossy(s).into_owned())
+            .collect();
+        if argv.is_empty() {
+            return None;
+        }
+        let stat = std::fs::read_to_string(format!("{base}/stat")).ok()?;
+        // comm (field 2) may contain spaces/parens; fields after the last ')' are
+        // state ppid pgrp ...
+        let rparen = stat.rfind(')')?;
+        let fields: Vec<&str> = stat[rparen + 1..].split_whitespace().collect();
+        let ppid = fields.get(1)?.parse().ok()?;
+        let pgrp = fields.get(2)?.parse().ok()?;
+        Some(ProcInfo {
+            pid,
+            ppid,
+            pgrp,
+            argv,
+        })
+    }
+
+    fn is_wayagent_bus(argv: &[String]) -> bool {
+        argv.len() == 5
+            && argv[0].ends_with("dbus-daemon")
+            && argv[1] == "--session"
+            && argv[2] == "--nofork"
+            && argv[3] == "--nopidfile"
+            && argv[4] == "--print-address=1"
+    }
+
+    fn has_session_marker(pid: u32) -> bool {
+        let marker = format!("{SESSION_MARKER}=1");
+        std::fs::read(format!("/proc/{pid}/environ"))
+            .is_ok_and(|env| env.split(|&b| b == 0).any(|kv| kv == marker.as_bytes()))
+    }
+
+    let mut procs: Vec<ProcInfo> = Vec::new();
+    if let Ok(entries) = std::fs::read_dir("/proc") {
+        for entry in entries.flatten() {
+            let Some(pid) = entry
+                .file_name()
+                .to_str()
+                .and_then(|s| s.parse::<u32>().ok())
+            else {
+                continue;
+            };
+            if let Some(info) = read_proc(pid) {
+                procs.push(info);
+            }
+        }
+    }
+
+    let mut kill_groups: BTreeSet<u32> = BTreeSet::new();
+
+    // Pass 1: orphaned private buses (parent dead or not a wayagent process).
+    for p in &procs {
+        if !is_wayagent_bus(&p.argv) || !has_session_marker(p.pid) {
+            continue;
+        }
+        let parent = std::fs::read(format!("/proc/{}/cmdline", p.ppid));
+        let orphaned = bus_is_orphaned(p.ppid, parent);
+        if orphaned {
+            report.orphaned_buses += 1;
+            if p.pgrp > 1 && p.pgrp != self_pgrp {
+                kill_groups.insert(p.pgrp);
+            }
+        }
+    }
+
+    // Pass 2: activated services whose process-group leader is already dead.
+    let live_pids: BTreeSet<u32> = procs.iter().map(|p| p.pid).collect();
+    for p in &procs {
+        let base = p.argv[0].rsplit('/').next().unwrap_or("");
+        if base != "dconf-service" && !base.starts_with("at-spi") {
+            continue;
+        }
+        if p.pgrp <= 1 || p.pgrp == self_pgrp || live_pids.contains(&p.pgrp) {
+            // Group leader alive: either a live session (spared) or an
+            // orphaned bus already handled in pass 1.
+            continue;
+        }
+        if has_session_marker(p.pid) {
+            kill_groups.insert(p.pgrp);
+        }
+    }
+
+    // Terminate: SIGTERM to each orphaned group, brief grace, then SIGKILL.
+    for &pgrp in &kill_groups {
+        unsafe {
+            let _ = libc::kill(-(pgrp as libc::pid_t), libc::SIGTERM);
+        }
+    }
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    loop {
+        let any_alive = kill_groups
+            .iter()
+            .any(|&g| unsafe { libc::kill(-(g as libc::pid_t), 0) == 0 });
+        if !any_alive || std::time::Instant::now() >= deadline {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    for &pgrp in &kill_groups {
+        unsafe {
+            let _ = libc::kill(-(pgrp as libc::pid_t), libc::SIGKILL);
+        }
+    }
+    report.groups_killed = kill_groups.len();
+    report.processes_killed = procs
+        .iter()
+        .filter(|p| kill_groups.contains(&p.pgrp))
+        .count();
+
+    // Stale runtime dirs of daemons that are gone.
+    if let Ok(entries) = std::fs::read_dir("/tmp") {
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if !is_generated_runtime_dir(&name) {
+                continue;
+            }
+            let Ok(meta) = entry.metadata() else { continue };
+            if !meta.is_dir() {
+                continue;
+            }
+            let Ok(modified) = meta.modified() else { continue };
+            if modified
+                .elapsed()
+                .map(|d| d < Duration::from_secs(300))
+                .unwrap_or(false)
+            {
+                continue;
+            }
+            // Only a refused connection proves that the daemon is gone.
+            let refused = UnixStream::connect(entry.path().join("wayagent.sock"))
+                .is_err_and(|e| e.kind() == std::io::ErrorKind::ConnectionRefused);
+            if !refused {
+                continue;
+            }
+            if std::fs::remove_dir_all(entry.path()).is_ok() {
+                report.stale_dirs_removed += 1;
+            }
+        }
+    }
+
+    report
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn sweep_orphaned_sessions() -> SweepReport {
+    SweepReport::default()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -522,6 +894,52 @@ mod tests {
         assert_eq!(mode, 0o755, "symlink target permissions must not be altered");
 
         let _ = fs::remove_dir_all(&base);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn sweep_spares_live_sessions_and_user_directories() {
+        use std::io::{Error, ErrorKind};
+        // wayagentd is PID 1 in the container images.
+        assert!(!bus_is_orphaned(1, Ok(b"/usr/local/bin/wayagentd\0".to_vec())));
+        assert!(!bus_is_orphaned(42, Ok(b"wayagent-launcher\0".to_vec())));
+        assert!(!bus_is_orphaned(0, Err(Error::from(ErrorKind::NotFound))));
+        assert!(!bus_is_orphaned(42, Err(Error::from(ErrorKind::PermissionDenied))));
+        assert!(bus_is_orphaned(1, Ok(b"/sbin/init\0".to_vec())));
+        assert!(bus_is_orphaned(42, Err(Error::from(ErrorKind::NotFound))));
+
+        assert!(is_generated_runtime_dir("wayagent-0123456789abcdef"));
+        assert!(!is_generated_runtime_dir("wayagent-rt"));
+        assert!(!is_generated_runtime_dir("wayagent-my-project-notes"));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn terminate_child_gracefully_sigterms_and_reaps() {
+        let mut cmd = Command::new("sleep");
+        cmd.arg("60");
+        let mut child = cmd.spawn().expect("spawn sleep");
+        let start = std::time::Instant::now();
+        terminate_child_gracefully(&mut child, Duration::from_secs(5));
+        // SIGTERM kills sleep immediately; must not wait out the grace period.
+        assert!(start.elapsed() < Duration::from_secs(5));
+        assert!(matches!(child.try_wait(), Ok(Some(_))));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn terminate_child_gracefully_escalates_to_sigkill() {
+        // SIGTERM-ignoring child must be SIGKILLed after the grace period.
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", "trap '' TERM; sleep 60"]);
+        let mut child = cmd.spawn().expect("spawn sh");
+        std::thread::sleep(Duration::from_millis(100)); // let the trap install
+        let start = std::time::Instant::now();
+        terminate_child_gracefully(&mut child, Duration::from_millis(500));
+        let elapsed = start.elapsed();
+        assert!(elapsed >= Duration::from_millis(500), "waited full grace: {elapsed:?}");
+        assert!(elapsed < Duration::from_secs(5), "escalated promptly: {elapsed:?}");
+        assert!(matches!(child.try_wait(), Ok(Some(_))));
     }
 
     #[cfg(target_os = "linux")]
@@ -562,5 +980,37 @@ mod tests {
             dead,
             "SIGTERM-ignoring grandchild must be killed by SIGKILL escalation"
         );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn terminate_session_clients_kills_helper_by_private_bus_marker() {
+        let addr = format!(
+            "unix:path=/tmp/wayagent-test-marker-{}-{}",
+            std::process::id(),
+            rand::rng().random::<u64>()
+        );
+        let marker = format!("DBUS_SESSION_BUS_ADDRESS={addr}");
+        let mut cmd = Command::new("sleep");
+        cmd.arg("60")
+            .env("DBUS_SESSION_BUS_ADDRESS", &addr)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        let mut child = cmd.spawn().expect("spawn sleep");
+        let pid = child.id() as libc::pid_t;
+
+        terminate_session_clients(&[marker]);
+
+        let mut dead = false;
+        for _ in 0..50 {
+            if !process_is_alive(pid) {
+                dead = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let _ = child.wait();
+        assert!(dead, "helper carrying the private bus address must be terminated");
     }
 }

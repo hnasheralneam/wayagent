@@ -304,7 +304,8 @@ def run_gui_inkscape(condition: str, model: str, out_dir: Path, timeout_s: int) 
         shutil.rmtree(workdir, ignore_errors=True)
         pid_str = " ".join(p for p in cleanup_pids if p.isdigit())
         ssh_run(
-            f"kill -TERM {pid_str} 2>/dev/null || true; sleep 0.2; "
+            f"kill -TERM {pid_str} 2>/dev/null || true; "
+            f"for p in {pid_str}; do timeout 10 tail --pid=$p -f /dev/null 2>/dev/null; done; "
             f"kill -KILL {pid_str} 2>/dev/null || true; rm -rf {rt_dir}"
         )
 
