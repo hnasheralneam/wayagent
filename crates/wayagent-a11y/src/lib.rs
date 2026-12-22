@@ -23,6 +23,8 @@ const MAX_CHILDREN: usize = 500;
 /// Longest text field contents shown to agents, in characters.
 const MAX_VALUE_CHARS: usize = 200;
 const MAX_TOOLTIP_CHARS: usize = 100;
+/// More indistinguishable siblings than this are counted instead of listed.
+const MAX_BLANK_ITEMS: usize = 12;
 const MAX_LISTABLE_CHILDREN: usize = 10_000;
 const CRAWL_CONCURRENCY: usize = 16;
 const NODE_TIMEOUT: Duration = Duration::from_secs(2);
@@ -468,7 +470,7 @@ impl A11yBridge {
                     | Role::PasswordText
                     | Role::DocumentText
                     | Role::SpinButton
-            );
+            ) || (role == Role::Paragraph && state_set.contains(State::Editable));
             if !holds_text || !interfaces.contains(Interface::Text) {
                 return (None, None);
             }
@@ -723,6 +725,36 @@ fn duplicated_offsets(raw: &[RawNode]) -> Vec<(i32, i32)> {
     offsets
 }
 
+/// Long runs of items with nothing to tell them apart, such as colour swatches, only cost
+/// tokens and room. Replaces them with a count and returns which nodes were dropped.
+fn drop_blank_items(raw: &mut [RawNode]) -> Vec<bool> {
+    let mut blank = vec![false; raw.len()];
+    // Children always come after their parent, so go backwards.
+    for index in (0..raw.len()).rev() {
+        let n = &raw[index];
+        blank[index] = matches!(n.role, Role::ListItem | Role::DrawingArea | Role::Icon | Role::Image)
+            && n.name.trim().is_empty()
+            && n.value_len.is_none()
+            && n.omitted_children.is_none()
+            && !n.states.iter().any(|s| matches!(s.as_str(), "focused" | "checked" | "selected"))
+            && n.children.iter().all(|&c| blank[c]);
+    }
+    let mut dropped = vec![false; raw.len()];
+    for index in 0..raw.len() {
+        let children = std::mem::take(&mut raw[index].children);
+        let count = children.iter().filter(|&&c| blank[c]).count();
+        let drop_blanks = dropped[index] || count > MAX_BLANK_ITEMS;
+        if !dropped[index] && drop_blanks {
+            *raw[index].omitted_children.get_or_insert(0) += count;
+        }
+        for &c in &children {
+            dropped[c] = dropped[index] || (drop_blanks && blank[c]);
+        }
+        raw[index].children = children.into_iter().filter(|&c| !dropped[c]).collect();
+    }
+    dropped
+}
+
 fn build_tree(
     raw: &mut [RawNode],
     roots: &[ObjectId],
@@ -732,11 +764,14 @@ fn build_tree(
     crawl: &mut CrawlState,
 ) -> Vec<A11yNode> {
     let offsets = duplicated_offsets(raw);
+    let dropped = drop_blank_items(raw);
     let mut budget = MAX_NODES;
     let keep: Vec<bool> = raw
         .iter()
-        .map(|n| {
+        .zip(dropped)
+        .map(|(n, dropped)| {
             let keep = budget > 0
+                && !dropped
                 && (n.omitted_children.is_some()
                     || !should_prune_layout_box(
                         n.role, &n.name, &n.actions, n.value_len, &n.states,
@@ -1102,6 +1137,35 @@ mod tests {
         // an ordinary child filling its parent, and an ordinary inset child
         assert_eq!(duplicated_step(page, page, stack), (0, 0));
         assert_eq!(duplicated_step(r(48, 124, 1182, 546), page, stack), (0, 0));
+    }
+
+    #[test]
+    fn long_runs_of_blank_items_are_counted() {
+        let raw_node = |path: String, role, name: &str, children| RawNode {
+            id: (":1.1".into(), path),
+            role,
+            name: name.into(),
+            states: vec![],
+            value_len: None,
+            value: None,
+            showing: true,
+            scrolls: false,
+            bbox: None,
+            actions: vec![],
+            omitted_children: None,
+            child_ids: vec![],
+            children,
+        };
+        let mut raw = vec![raw_node("/t".into(), Role::Table, "", (1..=30).collect())];
+        raw.extend((1..=30).map(|i| {
+            let name = if i == 7 { "Red" } else { "" };
+            raw_node(format!("/{i}"), Role::ListItem, name, if i == 1 { vec![31] } else { vec![] })
+        }));
+        raw.push(raw_node("/d".into(), Role::DrawingArea, "", vec![]));
+        let dropped = drop_blank_items(&mut raw);
+        assert_eq!(raw[0].children, vec![7]);
+        assert_eq!(raw[0].omitted_children, Some(29));
+        assert!(dropped[1] && dropped[31] && !dropped[7] && !dropped[0]);
     }
 
     #[test]
