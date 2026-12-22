@@ -17,7 +17,8 @@ from run_ab_bench import run_single, ssh_run
 
 ROOT = Path(__file__).parent
 REMOTE = "/home/sysadmin/wayagent/benchmarks"
-LOG = ROOT / "live.jsonl"
+RESULTS = ROOT / "results"
+LOG = RESULTS / "campaign.jsonl"
 
 
 def tasks():
@@ -175,14 +176,14 @@ def main():
     parser.add_argument("--limit", type=int, default=0)
     parser.add_argument("--models", nargs="+", default=None)
     parser.add_argument("--tasks", nargs="+", default=None)
-    parser.add_argument("--report", action="store_true")
+    parser.add_argument("--report", action="store_true", help="rebuild the public results afterwards")
     args = parser.parse_args()
 
     routes = json.loads((ROOT / "routes.json").read_text())
     if args.models:
         routes = {m: v for m, v in routes.items() if m in args.models}
     log_path = args.log
-    do_report = args.report or (log_path.resolve() == LOG.resolve())
+    log_path.parent.mkdir(parents=True, exist_ok=True)
 
     with log_path.open("a+") as f:
         fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -214,11 +215,6 @@ def main():
         ).hexdigest()[:16]
         if any(r["version"] != version for r in old):
             raise RuntimeError("Archive previous campaign before changing fixtures")
-        def refresh_report():
-            if not do_report:
-                return
-            from report import main as generate_report
-            generate_report()
 
         def execute(job):
             t, meta = job
@@ -260,7 +256,10 @@ def main():
                 f.write(json.dumps(future.result()) + "\n")
                 f.flush()
                 os.fsync(f.fileno())
-        refresh_report()
+        if args.report:
+            from report import main as generate_report
+
+            generate_report()
 
 
 if __name__ == "__main__":

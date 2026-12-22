@@ -54,9 +54,9 @@ function interval(p,n) {
   return pct(Math.max(0,mid-delta))+' – '+pct(Math.min(1,mid+delta));
 }
 function show({summary,rows,routes,tasks}) {
-  byId('progress').textContent='Advanced snapshot · '+summary;
+  byId('progress').textContent=summary;
   table(byId('catalog'),'Scenarios',['Task','Category'],Object.entries(tasks));
-  table(byId('catalog'),'LiteLLM preflight',['Model','Track or exclusion'],Object.entries(routes));
+  table(byId('catalog'),'Models',['Model','Desktops'],Object.entries(routes).map(([m,v])=>[m,v==='paired'?'Both':'Wayagent only']));
   const filters={};
   for(const key of ['campaign','model','backend','category','difficulty','rep']) {
     const label=add(byId('filters'),'label',key==='rep'?'Repetition':key[0].toUpperCase()+key.slice(1));
@@ -82,10 +82,10 @@ function show({summary,rows,routes,tasks}) {
     for(const group of unique(data.map(name))){
       const rs=data.filter(r=>name(r)===group),n=rs.length,p=passes(rs);
       const total=k=>rs.every(r=>r[k]!=null)?rs.reduce((a,r)=>a+r[k],0):null;
-      const times=rs.map(r=>r.elapsed_s).sort((a,b)=>a-b);
-      const tokens=total('total_tokens');
+      const times=rs.map(r=>r.standard_s).sort((a,b)=>a-b);
+      const tokens=total('generated_tokens');
       const median=(times[Math.floor((n-1)/2)]+times[Math.floor(n/2)])/2;
-      scores.push([group,p+'/'+n,pct(p/n),interval(p/n,n),median.toFixed(2),times[Math.ceil(.95*n)-1],rs.filter(r=>r.status==='timeout').length,rs.filter(r=>r.status==='fail').length,tokens,tokens?(1e6*p/tokens).toFixed(2):'—']);
+      scores.push([group,p+'/'+n,pct(p/n),interval(p/n,n),median.toFixed(2),times[Math.ceil(.95*n)-1],rs.filter(r=>r.status==='timeout').length,rs.filter(r=>r.status==='fail').length,tokens??'—',tokens?(1e5*p/tokens).toFixed(1):'—']);
       tools.push([group,...['tool_calls','screenshots','semantic','coordinates','stale','tool_errors'].map(k=>total(k)??'—')]);
       const repeated=ids.map(id=>rs.filter(r=>r.task_id===id)).filter(a=>a.length===3);
       if(repeated.length){
@@ -96,7 +96,7 @@ function show({summary,rows,routes,tasks}) {
       matrix.push([group,...ids.map(id=>{const a=rs.filter(r=>r.task_id===id);return a.length?passes(a)+'/'+a.length:'—';})]);
     }
     scores.sort((a,b)=>parseFloat(b[2])-parseFloat(a[2]));
-    table(out,'Model leaderboard · select a heading to sort',['Model · desktop','Passes','Rate','95% interval','Median s','P95 s','Timeouts','Other failures','Tokens','Passes / 1M tokens'],scores,true);
+    table(out,'Model leaderboard · select a heading to sort',['Model · desktop','Passes','Rate','95% interval','Median standard s','P95 standard s','Over the limit','Other failures','Generated tokens','Passes / 100k generated'],scores,true);
     table(out,'Interaction totals',['Model · desktop','Tool calls','Screenshots','Semantic','Coordinates','Stale states','Tool errors'],tools);
     if(reliability.length) table(out,'Repeatability · tasks with three scored trials',['Model · desktop','Tasks','Always passed','Mixed','Never passed'],reliability);
     table(heat,'Task success by desktop',['Model · desktop',...ids.map(id=>id.split('_')[0].toUpperCase())],matrix);

@@ -6,9 +6,9 @@ import zipfile
 from subprocess import CompletedProcess
 from unittest.mock import patch
 
-from campaign import ROOT, key, matrix, tasks
+from campaign import RESULTS, ROOT, key, matrix, tasks
 from PIL import Image
-from report import FIELDS, SITE, collect
+from report import FIELDS, SITE, collect, markdown
 from run_ab_bench import grade_task, parse_opencode_json, run_agent
 
 
@@ -113,10 +113,11 @@ class Lab(unittest.TestCase):
         self.assertEqual(stopped, "wall")
 
     def test_public_snapshot(self):
-        history = json.loads((ROOT / "ab_results_all.json").read_text())
         data = json.loads((SITE / "results.json").read_text())
         rows = data["rows"]
-        self.assertEqual(list(collect(history, [])), rows[: len(history)])
+        log = [json.loads(x) for p in sorted(RESULTS.glob("*.jsonl")) for x in p.read_text().splitlines()]
+        self.assertEqual(list(collect(log)), rows)
+        self.assertEqual((ROOT / "SUMMARY.md").read_text(), markdown(rows, data["summary"]))
         # The snapshot carries the routes it was run with; routes.json may be newer.
         with (SITE / "results.csv").open() as f:
             self.assertEqual(
@@ -127,18 +128,7 @@ class Lab(unittest.TestCase):
                 ],
             )
         self.assertTrue(all(set(r) == set(FIELDS) for r in rows))
-        for b, n in [("regular", 6), ("wayagent", 23)]:
-            paired = [
-                r for r in rows if r["campaign"] == "Historical" and r["backend"] == b
-            ]
-            self.assertEqual(
-                (len(paired), sum(r["status"] == "pass" for r in paired)), (79, n)
-            )
-        live = rows[len(history) :]
-        self.assertEqual(len(set(map(key, live))), len(live))
-        self.assertTrue(
-            set(map(key, live)) <= {key(m) for t, m in matrix(data["routes"])}
-        )
+        self.assertEqual(set(map(key, rows)), {key(m) for t, m in matrix(data["routes"])})
 
     def test_infrastructure_and_duplicates(self):
         r = dict(
@@ -150,7 +140,7 @@ class Lab(unittest.TestCase):
             status="pass",
         )
         self.assertEqual(
-            len(list(collect([], [dict(r, status="infrastructure"), r]))), 1
+            len(list(collect([dict(r, status="infrastructure"), r]))), 1
         )
         with self.assertRaises(ValueError):
-            list(collect([], [r, r]))
+            list(collect([r, r]))
