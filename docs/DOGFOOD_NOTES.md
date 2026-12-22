@@ -126,3 +126,15 @@ Verification:
 
 1. `crates/wayagent-launcher/src/session.rs` — spawn `at-spi2-registryd` on the private bus (+ lifecycle wiring). Fixes B1; makes `cargo test --workspace` fully green on this host.
 2. `crates/wayagent-portal/src/lib.rs` — include empty `uris` in cancel responses. Fixes B2.
+
+## Review findings — 2026-12-21
+
+Fixed, each with a regression test in `crates/wayagent-compositor/tests/review_regressions.rs` unless noted:
+
+- Batches rechecked `state_rev` only before synthetic input, so accessibility actions ran behind a modal.
+- Popups were drawn twice and never received pointer input; the first click after one closed was swallowed.
+- Clipboard typing never worked: focused clients were not given data-device focus.
+- `click_ref` ran the first listed action whatever it was (`clipboard.copy` on GTK4 labels).
+- `desktop_state` hung on LibreOffice Calc (2^31 cells). Checked by hand, plus a unit test for the node cap.
+- `tree_changed` never fired without another poller; `window_opened` matched closed windows.
+- The "flaky" `phase5` test read the saved file before its content was written.

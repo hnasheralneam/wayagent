@@ -50,7 +50,7 @@
 <p>Models that report two synthetic image colors through tool calls qualify for both desktops. Tool-only qualifiers get a separate Wayagent track without canvas or real application tasks. The probe measures compatibility at run time.</p>
 <p>Tool counts include batched OpenCode calls. Screenshot, semantic and coordinate counts estimate operations from tool names and submitted code. Tokens sum reported input, output and reasoning, with cache reads listed separately. Provider accounting varies.</p>
 <h3>Engineering checks</h3>
-<p>Local verification passed 19 Rust tests and five Python test groups, including valid, invalid and absent outputs for all 32 graders. Scripted GTK controls completed 20 new scenarios under Xvfb. These checks run independently of the model trials.</p>
+<p>Local verification runs the Rust suite and five Python test groups, including valid, invalid and absent outputs for all 32 graders. Scripted GTK controls completed 20 new scenarios under Xvfb. These checks run independently of the model trials.</p>
 <p>Headless Rust tests exercise GTK rendering, idle CPU, stale revisions, portal saves, cancellations, timeouts, replay rejection, privacy during takeover, and MCP transport. The protocol test sends malformed requests and 100 successive pings before launching the fixture.</p>
 <p>In one local Linux run, three fresh daemons returned their first state in about 101 ms each, measured with 50 ms socket polling. Resident memory rose 80–88 KiB over 500 state requests per daemon. Idle CPU registered 0 ticks over three seconds. A second session stayed empty when a GTK process in the first was killed.</p>
 <h3>Inkscape poster study</h3>

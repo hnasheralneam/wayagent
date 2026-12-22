@@ -4,9 +4,9 @@
 
 `wayagent` replaces brittle, token-heavy screenshot-and-click loops with an isolated, zero-GPU Linux desktop stack purpose-built for LLM agents:
 
-- **0% Idle CPU**: On-demand 30 Hz → 0 Hz frame pacer with `PixmanRenderer` offscreen virtual outputs (`1280x720`, non-overlapping `4096px` logical stride) and optional headless DRM/GBM `GlesRenderer`.
+- **0% Idle CPU**: On-demand 30 Hz → 0 Hz frame pacer with `PixmanRenderer` offscreen virtual outputs (`1280x720`, non-overlapping `4096px` logical stride). Rendering is CPU-only.
 - **Semantic-First Perception**: Private `dbus-daemon` + `at-spi-bus-launcher` bridged by `wayagent-a11y` into a token-compact accessibility tree with Blake3 structural hashing and per-revision refs (`r1`, `r2`, ...).
-- **Optimistic Concurrency (`state_rev`)**: Monotonic revision locking aborts stale action batches (`ERR_STALE_STATE`) *before* injecting synthetic input when unexpected modals or popups appear.
+- **Optimistic Concurrency (`state_rev`)**: Monotonic revision locking aborts stale action batches (`ERR_STALE_STATE`) when unexpected modals or popups appear. The revision is rechecked before every accessibility action and every group of synthetic input.
 - **Headless D-Bus Portal**: Claims `org.freedesktop.portal.Desktop` directly on the private session bus to intercept `FileChooser` (`OpenFile`/`SaveFile`) and `OpenURI` cleanly — no host `xdg-desktop-portal` or visual file-picker wrestling required.
 - **Credential-Blind Human Takeover**: On-demand `axum` HTTP/WebSocket tile viewer authenticated with a 256-bit one-time bearer token. While active, the privacy curtain detaches the agent seat (`ERR_HUMAN_CONTROL_ACTIVE`), blocks `GetState`/`Snapshot` (`ERR_PRIVACY_CURTAIN`), drops AT-SPI2 events for the locked PID, and wipes the transient clipboard on release.
 - **3-Tier Visual Fallback**: Zero-vision-token semantic tree (Tier 1) → padded dirty-rect PNG/WebP crops over `SCM_RIGHTS` sealed `memfd` (Tier 2) → `tiny-skia` 64 px Set-of-Mark `A1`–`T11` coordinate grid overlay (Tier 3).
@@ -18,7 +18,7 @@
 
 - **[Agent Handbook (`docs/AGENT_GUIDE.md`)](docs/AGENT_GUIDE.md)** — **Start here if you are an AI agent** operating a desktop through `wayagent-mcp`. Also summarized in [AGENTS.md](AGENTS.md).
 - **[Architecture & Protocol (`docs/ARCHITECTURE.md`)](docs/ARCHITECTURE.md)** — Threading boundaries (`calloop` vs `tokio`), wire framing, `memfd` `SCM_RIGHTS`, damage tracking, and privacy curtain state machine.
-- **[Benchmarks & Empirical Results (`docs/BENCHMARKS.md`)](docs/BENCHMARKS.md)** — 40-run controlled A/B study (`wayagent` vs. regular Xvfb desktop across 4 models × 5 tasks) and 3-way Inkscape poster experiment.
+- **[Benchmarks & Empirical Results (`docs/BENCHMARKS.md`)](docs/BENCHMARKS.md)** — Paired campaigns against a regular Xvfb desktop, an earlier exploratory study, and a 3-way Inkscape poster experiment.
 
 ---
 
@@ -114,35 +114,43 @@ Both images run as uid 1000 and include the Pixman compositor, CLI, MCP server, 
 | `ghcr.io/hnasheralneam/wayagent:alpine` | Alpine 3.24 (musl) | Minimal base for applications installed via `apk` |
 | `ghcr.io/hnasheralneam/wayagent:debian` or `:latest` | Debian 13 (glibc) | General Linux application compatibility (prebuilt glibc apps) |
 
-Neither release image ships GUI toolkits, test fixtures, or desktop applications. Add the desired applications and their dependencies in a derived image (`apk` on Alpine, `apt` on Debian). By default both variants use CPU rendering. For Debian builds requiring Mesa/DRM/GBM libraries, enable the optional `drm-gbm` feature.
+Neither release image ships GUI toolkits, test fixtures, or desktop applications. Add the desired applications and their dependencies in a derived image (`apk` on Alpine, `apt` on Debian). Both variants use CPU rendering.
 
 ```bash
 docker build -f Containerfile -t wayagent:debian .
 docker build -f Containerfile.alpine -t wayagent:alpine .
 
-# Optional Debian GPU/GBM build:
-docker build -f Containerfile --build-arg FEATURES=drm-gbm -t wayagent:gbm .
-
 # Run the minimal headless image
 docker run --rm -it wayagent:alpine --runtime-dir /tmp/rt
 ```
 
+#### Human takeover from outside the container
+
+Takeover links point at a random loopback port by default, which is unreachable from outside a container. Publish a fixed port on the host's loopback instead:
+
+```bash
+docker run --rm -it -p 127.0.0.1:8788:8788 wayagent:debian --runtime-dir /tmp/rt \
+  --takeover-bind 0.0.0.0:8788 --allow-remote-takeover \
+  --takeover-public-url http://localhost:8788
+```
+
+The viewer shows the live window and speaks plain HTTP. For a remote machine, keep the port on loopback and use `ssh -L 8788:localhost:8788 host`, or put a TLS proxy in front and pass its `https://` URL. Do not expose the port directly.
+
 ---
 
-## Headline Benchmark Results
+## Benchmark Results
 
-Across **40 controlled runs** (4 models × 5 graduated tasks × 2 backends) comparing `wayagent` against a standard `Xvfb + openbox + scrot + xdotool` vision-only desktop:
+Paired runs of the same model, task and repetition on `wayagent` and on a vision-only `Xvfb + openbox + scrot + xdotool` desktop, using two variants of `qwen4-35b-a3b` on up to 32 tasks:
 
-| Model | `wayagent` Pass Rate | Regular Desktop Pass Rate | Avg Pass Time (`wayagent` vs Regular) |
+| Campaign | `wayagent` passed | Regular desktop passed | Median attempt (`wayagent` vs regular) |
 | --- | :---: | :---: | :---: |
-| `deepseek-v4.1-flash-free` | **4 / 5 (80%)** | 3 / 5 (60%) | **23.8 s** vs 45.4 s (**1.9× faster**) |
-| `mimo-v2.6-flash-free` | **4 / 5 (80%)** | 0 / 5 (0%) | **44.3 s** vs — |
-| `nemotron-3.5-super-vl-free` | **1 / 5 (20%)** | 0 / 5 (0%) | 56.9 s vs — |
-| `nemotron-3.5-lightning-free` | **1 / 5 (20%)** | 0 / 5 (0%) | 65.0 s vs — |
-| **Combined** | **10 / 20 (50%)** | **3 / 20 (15%)** | **3.33× higher pass rate** |
+| Remote VM, 86 pairs | **63 (73%)** | 52 (60%) | 36 s vs 58 s |
+| Containers, 96 pairs (newest) | **59 (61%)** | 57 (59%) | 60 s vs 72 s |
 
-See [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for the full token analysis and the 3-way Inkscape poster study.
+In the newest campaign the pass rates are effectively tied. `wayagent` did better on modal recovery (3–0) and nested workflows (2–0), and worse on dropdown options (0–3), the Mousepad document (0–2) and the Calc sheet (0–2). The dropdown failures came from popup and click bugs that are now fixed. The three Calc attempts were invalid, because the benchmark image had no Wayland backend for LibreOffice. **These numbers predate those fixes and have not been re-run.**
+
+An earlier exploratory study of 40 short runs across four small models scored 10/20 vs 3/20. See [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for all of the data, the method and its limits.
 
 ## License
 
-Dual-licensed under MIT or Apache-2.0.
+Dual-licensed under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option.

@@ -19,7 +19,30 @@ This repository includes a historical eight-task desktop automation suite (`benc
 
 ---
 
-## 2. Controlled A/B Results: `wayagent` vs. Regular Desktop (40 Runs)
+## 2. Paired Campaigns (current headline)
+
+Each pair is the same model, task and repetition on both desktops. Models: `qwen4-35b-a3b` and its abliterated variant (remote VM), `qwen4-35b-a3b` (containers).
+
+| Campaign | Pairs | `wayagent` | Regular | Median attempt | Mean tokens |
+| --- | :---: | :---: | :---: | :---: | :---: |
+| Remote VM ([published rows](../site/results.csv)) | 86 | 63 (73%) | 52 (60%) | 36 s vs 58 s | 16.5k vs 22.7k |
+| Containers ([`live_podman.jsonl`](../benchmarks/live_podman.jsonl)) | 96 | 59 (61%) | 57 (59%) | 60 s vs 72 s | 17.7k vs 15.1k |
+
+Tasks where the container campaign differed (passes out of 3, `wayagent`–regular): modal recovery 3–0, nested workflow 2–0, edit and save 3–2, form 3–2, audit filter 3–2, windows 2–1, options 0–3, document 0–2, sheet 0–2.
+
+What we know about the losses:
+
+- **Options**: caused by `wayagent`. Pointer input never reached popups, and `click_ref` on a list item ran an unrelated accessibility action and reported success. Both are fixed.
+- **Sheet**: invalid for `wayagent`. The image lacked `libreoffice-gtk3`, so LibreOffice could not open without X11. The image is fixed. Separately, `desktop_state` used to hang on Calc, which is also fixed.
+- **Document**: not explained by the logs, which do not include transcripts.
+
+All figures predate these fixes and have not been re-run.
+
+---
+
+## 3. Historical A/B Study (40 Runs)
+
+An early exploratory study with small models, one attempt per cell and a 65 s limit. Superseded by section 2.
 
 Fresh `opencode v2.4.4` sessions (`--standalone --archived --auto`, `bash`/`read`/`write`/`edit` denied, 65 s timeout per task). Raw data: [`benchmarks/ab_results.json`](../benchmarks/ab_results.json).
 
@@ -72,7 +95,7 @@ Raw merged data: [`benchmarks/ab_results_all.json`](../benchmarks/ab_results_all
 
 ---
 
-## 3. 3-Way Inkscape Poster Study (Small Model: `nemotron-3.5-lightning-free`)
+## 4. 3-Way Inkscape Poster Study (Small Model: `nemotron-3.5-lightning-free`)
 
 Raw data: [`benchmarks/poster_out/poster_results.json`](../benchmarks/poster_out/poster_results.json).
 
@@ -88,7 +111,7 @@ Raw data: [`benchmarks/poster_out/poster_results.json`](../benchmarks/poster_out
 
 ---
 
-## 4. Reproducing Benchmarks
+## 5. Reproducing Benchmarks
 
 ```bash
 # Run A/B benchmark (wayagent vs regular Xvfb desktop)
@@ -105,7 +128,7 @@ python3 benchmarks/run_poster_exp.py \
   --out-dir benchmarks/poster_out
 ```
 
-## 5. Advanced study
+## 6. Advanced study
 
 [Explore the testing page](https://hnasheralneam.github.io/wayagent/testing.html) · [Snapshot totals](../benchmarks/SUMMARY.md) · [Scenario instructions](../benchmarks/advanced.py) · [Prompt builder](../benchmarks/campaign.py)
 

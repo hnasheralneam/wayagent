@@ -55,10 +55,10 @@
         <figcaption><span>Wayagent</span></figcaption>
 <pre class="tree"><code>state_rev 2
 w1  "Document Editor"  org.wayagent.Fixture
-  [r1] label   "Document"
-  [r2] entry   "Document"     text="initial-content"
+  [r1] label   "WayAgent Fixture App"
+  [r2] text    "Document"  editable value_len=15
   [r5] button  "Save"
-  [r6] button  "Cancel"</code></pre>
+  [r7] button  "Open Modal"</code></pre>
         <p class="note">The model reads the element list and clicks <code>r5</code> directly.</p>
       </figure>
     </section>
@@ -97,32 +97,27 @@ w1  "Document Editor"  org.wayagent.Fixture
     <section id="results" class="numbered">
       <h2><span class="n">2</span>Benchmarks</h2>
       <p>
-        We ran the same models on the same five tasks with a 65-second limit per task, comparing Wayagent against a standard <code>Xvfb</code> and <code>openbox</code> desktop driven by <code>scrot</code> and <code>xdotool</code>.
+        We ran each task on Wayagent and on a standard <code>Xvfb</code> and <code>openbox</code> desktop driven by <code>scrot</code> and <code>xdotool</code>, pairing attempts by model, task and repetition. The models are two variants of <code>qwen4-35b-a3b</code>.
       </p>
 
       <div class="table-scroll">
         <table>
-          <caption>Tasks passed out of 5</caption>
+          <caption>Paired attempts passed</caption>
           <thead>
-            <tr><th scope="col">Model</th><th scope="col" class="num">wayagent</th><th scope="col" class="num">Xvfb</th><th scope="col" class="num">Avg. time to pass</th></tr>
+            <tr><th scope="col">Campaign</th><th scope="col" class="num">wayagent</th><th scope="col" class="num">Xvfb</th><th scope="col" class="num">Median attempt</th></tr>
           </thead>
           <tbody>
-            <tr><td>deepseek-v4.1-flash</td><td class="num"><b>4</b></td><td class="num">3</td><td class="num">23.8 s vs 45.4 s</td></tr>
-            <tr><td>mimo-v2.6-flash</td><td class="num"><b>4</b></td><td class="num">0</td><td class="num">44.3 s</td></tr>
-            <tr><td>nemotron-3.5-super-vl</td><td class="num"><b>1</b></td><td class="num">0</td><td class="num">56.9 s</td></tr>
-            <tr><td>nemotron-3.5-lightning</td><td class="num"><b>1</b></td><td class="num">0</td><td class="num">65.0 s</td></tr>
+            <tr><td>Remote VM, 86 pairs</td><td class="num"><b>63</b> (73%)</td><td class="num">52 (60%)</td><td class="num">36 s vs 58 s</td></tr>
+            <tr><td>Containers, 96 pairs (newest)</td><td class="num"><b>59</b> (61%)</td><td class="num">57 (59%)</td><td class="num">60 s vs 72 s</td></tr>
           </tbody>
-          <tfoot>
-            <tr><td>Total</td><td class="num"><b>10/20</b></td><td class="num">3/20</td><td></td></tr>
-          </tfoot>
         </table>
       </div>
 
       <p>
-        Across 79 matched model and task pairs, Wayagent passed 23 (29.1%) and Xvfb passed 6 (7.6%). On that suite, <code>qwen4-35b-a3b</code> passed 6 of 8 tasks on Wayagent compared to 3 of 8 on Xvfb.
+        In the newest campaign the pass rates are effectively tied. Wayagent did better at recovering from modals and worse on dropdowns and office documents. We have since fixed the dropdown bugs and a benchmark image that could not run LibreOffice on Wayland, but have not re-run the campaign. An earlier study of small models, with 79 matched pairs, scored 23 to 6.
       </p>
       <p class="aside">
-        No model passed the pure-canvas task on either backend, and in an Inkscape drawing test, generating the SVG directly outperformed driving a GUI.
+        In an Inkscape drawing test, generating the SVG directly outperformed driving a GUI.
         <a href="./testing.html">Explore advanced testing and raw results →</a>
       </p>
     </section>

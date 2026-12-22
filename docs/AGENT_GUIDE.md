@@ -44,14 +44,14 @@ Every element in `actions[]` uses `"op"` as its discriminator:
 ```json
 { "op": "click_ref", "ref_id": "r5", "button": "left" }
 ```
-Executes AT-SPI2 `DoAction` (`click`/`activate`/`press`) directly; falls back to pointer click at the element's bounding-box center automatically if `DoAction` is unsupported.
+Executes AT-SPI2 `DoAction` (`click`/`activate`/`press`) directly. Elements without such an action (list items, text fields) are clicked at their current on-screen center.
 
 ### Type or Replace Text
 ```json
 { "op": "type_text", "ref_id": "r2", "text": "WayAgent-Bench-42", "replace": true, "submit": false }
 ```
-- **Always set `"replace": true`** when replacing pre-filled input text (otherwise compositor fallback appends to existing text).
-- Multi-line, non-ASCII, or `> 16` character strings are automatically pasted cleanly via the Wayland clipboard (`Ctrl+V` / `Ctrl+Shift+V` for terminals).
+- **Always set `"replace": true`** when replacing pre-filled input text. With `"replace": false`, text is appended to the existing value.
+- Multi-line, non-ASCII, or `> 16` character strings are pasted via the Wayland clipboard (`Ctrl+V` / `Ctrl+Shift+V` for terminals) when they cannot be set directly. `ERR_TIMEOUT` means nothing accepted the paste: focus a text field first.
 
 ### Click Coordinates (Canvas / Fallback)
 ```json
@@ -97,12 +97,19 @@ wayagent ctl wait '{"condition":{"condition":"portal_request"}}'
 
 > **Good to know**: `desktop_wait(portal_request)` immediately returns any already-pending portal request even if the app triggered the file dialog *before* you called `desktop_wait`. You will never miss a file dialog due to turn latency.
 
+`tree_changed` watches the window itself, so there is no need to poll `desktop_state` meanwhile. Pass `since_rev` to also match a change that already happened. `window_opened` matches windows that are still open.
+
 ---
 
 ## 5. Handling Errors & Edge Cases
 
+### Batch results
+- Errors carry `executed_actions`: how many actions of the batch already ran. Do not repeat those blindly.
+- On success, `current_rev` appears only if the desktop already moved past `new_rev`. Call `desktop_state` before acting again; do not just pass `current_rev` along.
+- The revision is rechecked before each accessibility action, but an application can still open a window in the instant between the check and the action.
+
 ### `ERR_STALE_STATE`
-- **What happened**: `state_rev` incremented between your last `desktop_state` and `desktop_act` (for example, an unexpected modal popup opened or a window resized). `wayagent` **aborted your batch before delivering any clicks**.
+- **What happened**: `state_rev` incremented between your last `desktop_state` and `desktop_act` (for example, an unexpected modal popup opened or a window resized). `wayagent` **aborted your batch before the next action**; `executed_actions` says how many had already run (0 if it was stale from the start).
 - **What to do**:
   1. Call `desktop_state({ include_bboxes: true })`.
   2. Check `windows[]` — if a modal popup (`w2`, `is_popup: true`) appeared, interact with `window_id: "w2"` using the new `state_rev`.
@@ -110,6 +117,9 @@ wayagent ctl wait '{"condition":{"condition":"portal_request"}}'
 
 ### Tabs & Multi-View UIs
 - When switching tabs (e.g., `GtkNotebook`), click the tab ref first, then call `desktop_state` again — newly revealed controls get fresh `ref_id`s and updated `bbox` coordinates.
+
+### `children_not_listed=N`
+- The element has too many children to list, such as the cells of a spreadsheet. Use the keyboard (type, `Tab`, `Return`, arrows) or a snapshot with `click_pos`.
 
 ### Pure Canvas / Zero-Accessibility Apps (`a11y_node_count < 3`)
 - If `desktop_state` returns `< 3` nodes (OpenGL, Vulkan, games, raw `GtkDrawingArea`), call:

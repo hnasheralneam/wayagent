@@ -35,7 +35,10 @@ flowchart LR
 
 - Per-surface rolling ring buffer of the last 10 `wl_surface.damage_buffer` bounding boxes suppresses cursor-blink and small spinner loops (`<= 20x28 px` repeating at identical coordinates within `1200 ms`).
 - Meaningful commits update `last_meaningful_commit_at` and arm a one-shot settle check (`quiet_ms = 100 ms` default) emitting `ServerEvent::SurfaceSettled`.
-- Global monotonic `state_rev: u64` increments on toplevel map/unmap, popup open/close, structural tree changes, and takeover transitions. Any `ExecuteBatch` with `expected_rev != state_rev` aborts *before* injecting input and returns `ERR_STALE_STATE` with `current_rev`.
+- Global monotonic `state_rev: u64` increments on toplevel map/unmap, popup open/close, structural tree changes, and takeover transitions. Any `ExecuteBatch` with `expected_rev != state_rev` aborts and returns `ERR_STALE_STATE` with `current_rev`. The check runs on the compositor thread for synthetic input. AT-SPI2 actions go straight to the application, so it is repeated immediately before each one; a window opening between that check and the D-Bus call is not caught.
+
+- **Bounded crawls**: accessibility nodes are fetched breadth-first, 16 at a time, with a 2 s limit per node, 8 s overall, and caps on depth, nodes and children per node. While a `tree_changed` wait is active the window is re-crawled after commits, at most about half the time; without waiters nothing is crawled.
+- **Coordinates**: toplevels are configured as maximized, so they draw no shadow and AT-SPI2 boxes, snapshot pixels and clicks share one coordinate space.
 
 ---
 
@@ -53,5 +56,6 @@ flowchart LR
   1. Agent `ExecuteBatch` → `ERR_HUMAN_CONTROL_ACTIVE`.
   2. Agent `GetState` / `Snapshot` on the locked window → `ERR_PRIVACY_CURTAIN`.
   3. AT-SPI2 crawls and events for the locked PID are dropped immediately (never buffered).
-  4. An ephemeral `axum` WS server binds to `127.0.0.1:0` with a 256-bit constant-time-verified one-time token and single-client lock.
-  5. On release/cancel/timeout: the WS server shuts down immediately, transient clipboard contents are cleared (`clear_data_device_selection`), `state_rev` increments, and `HumanTakeoverCompleted` is broadcast.
+  4. An ephemeral `axum` WS server binds to `127.0.0.1:0` (or `--takeover-bind`; non-loopback needs `--allow-remote-takeover`) with a 256-bit constant-time-verified one-time token and single-client lock.
+  5. Only the taken-over application is offered the clipboard.
+  6. On release/cancel/timeout: the WS server shuts down immediately, transient clipboard contents are cleared (`clear_data_device_selection`), `state_rev` increments, and `HumanTakeoverCompleted` is broadcast.
