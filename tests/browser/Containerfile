@@ -1,0 +1,8 @@
+# wayagent with real browsers. Build the base first: podman build -t wayagent .
+ARG BASE=localhost/wayagent
+FROM ${BASE}
+USER root
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+    python3 chromium firefox-esr epiphany-browser fonts-dejavu-core \
+    && rm -rf /var/lib/apt/lists/*
+USER wayagent

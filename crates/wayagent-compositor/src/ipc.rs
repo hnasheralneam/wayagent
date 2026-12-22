@@ -1291,6 +1291,18 @@ impl Batch<'_> {
                             ));
                         }
                     }
+                    // Accessibility actions stand for the left button only.
+                    if button != wayagent_proto::MouseButton::Left {
+                        let bbox = a11y.ref_bbox(self.window_id, &ref_id).await.ok_or_else(|| {
+                            WireError::new(
+                                ErrorCode::ErrRefNotFound,
+                                format!("{ref_id} not found, or it has no position on screen"),
+                            )
+                        })?;
+                        let (x, y) = bbox.center();
+                        self.pending.push((Action::ClickPos { x, y, button }, true));
+                        continue;
+                    }
                     match a11y.click_ref(self.window_id, &ref_id).await {
                         Ok(ClickRefOutcome::ExecutedSemantically) => {
                             self.executed += 1;

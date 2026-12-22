@@ -49,6 +49,7 @@ def on_key(_widget, event):
 
 window.connect("key-press-event", on_key)
 other = Gtk.Button(label="Other")
+other.connect("button-press-event", lambda w, e: dropped.set_text(f"Pressed: button {e.button}"))
 for widget, x, y in (
     (source, 20, 20),
     (target, 400, 20),
