@@ -8,7 +8,6 @@ import os
 import subprocess
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
-import threading
 import zipfile
 from pathlib import Path
 from xml.etree import ElementTree as ET
@@ -215,16 +214,11 @@ def main():
         ).hexdigest()[:16]
         if any(r["version"] != version for r in old):
             raise RuntimeError("Archive previous campaign before changing fixtures")
-        completed_count = 0
-        write_lock = threading.Lock()
-        report_lock = threading.Lock()
-
         def refresh_report():
             if not do_report:
                 return
-            with report_lock:
-                from report import main as generate_report
-                generate_report()
+            from report import main as generate_report
+            generate_report()
 
         def execute(job):
             t, meta = job
@@ -242,10 +236,10 @@ def main():
                 )
             except (OSError, subprocess.SubprocessError, IndexError, RuntimeError) as exc:
                 row = dict(status="infrastructure", detail=f"{type(exc).__name__}: {exc}")
-            row.update(meta, version=version, timeout_s=limit, runner=args.mode)
+            row.update(meta, version=version, limit_s=limit, runner=args.mode)
             print(
                 f"  -> {row.get('status')} {meta['backend']} {meta['model']} {meta['task_id']} "
-                f"({row.get('elapsed_s', '?')}s, steps={row.get('steps', '?')}, detail={row.get('detail', '')})",
+                f"({row.get('standard_s', '?')} standard s, {row.get('elapsed_s', '?')} s, steps={row.get('steps', '?')}, detail={row.get('detail', '')})",
                 flush=True,
             )
             return row
@@ -261,23 +255,11 @@ def main():
             f"Starting {len(pending)} jobs (mode={args.mode}, workers={args.workers}, version={version}, log={log_path})",
             flush=True,
         )
-        batch_size = max(1, args.workers)
-        for offset in range(0, len(pending), batch_size):
-            batch = pending[offset : offset + batch_size]
-            with ThreadPoolExecutor(max_workers=batch_size) as pool:
-                futures = [pool.submit(execute, job) for job in batch]
-                for future in as_completed(futures):
-                    row = future.result()
-                    with write_lock:
-                        f.write(json.dumps(row) + "\n")
-                        f.flush()
-                        os.fsync(f.fileno())
-                    completed_count += 1
-                    if row["status"] != "infrastructure":
-                        done.add(key(row))
-                    if completed_count % 10 == 0:
-                        threading.Thread(target=refresh_report, daemon=True).start()
-            refresh_report()
+        with ThreadPoolExecutor(max_workers=max(1, args.workers)) as pool:
+            for future in as_completed([pool.submit(execute, job) for job in pending]):
+                f.write(json.dumps(future.result()) + "\n")
+                f.flush()
+                os.fsync(f.fileno())
         refresh_report()
 
 

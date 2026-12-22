@@ -11,6 +11,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -67,6 +68,74 @@ def grade_task(task: dict, out_file: str, exec_fn=None) -> tuple[bool, str]:
     return False, "no grader configured"
 
 
+# Runs are limited in standard seconds: the time desktop tools really took, plus
+# generated tokens (output and reasoning) at this rate. The speed of the endpoint
+# that serves the model therefore does not affect the result.
+REFERENCE_TOKENS_PER_S = 100
+# Real-time backstop for a stalled endpoint or tool: a route that sustains 10 tokens/s
+# never reaches it before the standard limit.
+WALL_FACTOR = 10
+
+
+def step_cost(ev: dict) -> tuple[float, int]:
+    """Desktop seconds and generated tokens that one OpenCode event adds."""
+    part = ev.get("part") or {}
+    if ev.get("type") == "tool_use":
+        span = (part.get("state") or {}).get("time") or {}
+        if span.get("start") and span.get("end"):
+            return max(0, span["end"] - span["start"]) / 1000, 0
+    elif ev.get("type") == "step_finish":
+        tok = part.get("tokens") or {}
+        return 0.0, int(tok.get("output") or 0) + int(tok.get("reasoning") or 0)
+    return 0.0, 0
+
+
+def standard_seconds(desktop_s: float, generated: int) -> float:
+    return desktop_s + generated / REFERENCE_TOKENS_PER_S
+
+
+def run_agent(cmd: list[str], cwd: str, limit_s: float) -> tuple[str, int | None, str | None]:
+    """Run OpenCode until it ends or a finished step takes it past the limit.
+
+    Returns its output, its exit code and why it was stopped: None, "limit" or "wall".
+    """
+    proc = subprocess.Popen(
+        cmd, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True
+    )
+    stopped = []
+
+    def wall():
+        stopped.append("wall")
+        proc.kill()
+
+    timer = threading.Timer(limit_s * WALL_FACTOR, wall)
+    timer.start()
+    lines, desktop, generated = [], 0.0, 0
+    try:
+        for line in proc.stdout:
+            lines.append(line)
+            try:
+                ev = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(ev, dict):
+                continue
+            d, g = step_cost(ev)
+            desktop, generated = desktop + d, generated + g
+            if ev.get("type") == "step_finish" and standard_seconds(desktop, generated) > limit_s:
+                stopped.append("limit")
+                proc.kill()
+                break
+        returncode = proc.wait()
+    finally:
+        timer.cancel()
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+        proc.stdout.close()
+    return "".join(lines), returncode, stopped[0] if stopped else None
+
+
 def parse_opencode_json(stdout: str) -> dict:
     metrics = {
         "steps": 0,
@@ -78,7 +147,9 @@ def parse_opencode_json(stdout: str) -> dict:
         "total_tokens": 0,
     }
     metrics.update(counter_version=2,screenshots=0,semantic=0,coordinates=0,stale=0,tool_errors=0,first_tool_s=None,provider_error=False)
+    metrics.update(desktop_s=0.0,generated_tokens=0,standard_s=0.0,work_s=0.0)
     start=None
+    used_tool=False
     for line in stdout.splitlines():
         line = line.strip()
         if not line.startswith("{"):
@@ -88,6 +159,9 @@ def parse_opencode_json(stdout: str) -> dict:
         except Exception:
             continue
         t = ev.get("type")
+        d, g = step_cost(ev)
+        metrics["desktop_s"] += d
+        metrics["generated_tokens"] += g
         if t=="error":
             metrics["provider_error"]=True
         if start is None:
@@ -112,8 +186,12 @@ def parse_opencode_json(stdout: str) -> dict:
             if start and metrics["first_tool_s"] is None and state.get("status")=="completed":
                 metrics["first_tool_s"]=(ev["timestamp"]-start)/1000
             metrics["tool_calls"] += 1
+            used_tool = True
         elif t == "step_finish":
             metrics["steps"] += 1
+            if used_tool:
+                metrics["work_s"] = standard_seconds(metrics["desktop_s"], metrics["generated_tokens"])
+            used_tool = False
             tok = (ev.get("part") or {}).get("tokens") or {}
             inp = int(tok.get("input") or 0)
             out = int(tok.get("output") or 0)
@@ -124,6 +202,9 @@ def parse_opencode_json(stdout: str) -> dict:
             metrics["reasoning_tokens"] += reas
             metrics["cache_read_tokens"] += cache
             metrics["total_tokens"] += inp + out + reas
+    metrics["standard_s"] = standard_seconds(metrics["desktop_s"], metrics["generated_tokens"])
+    for k in ("desktop_s", "standard_s", "work_s"):
+        metrics[k] = round(metrics[k], 2)
     return metrics
 
 
@@ -131,7 +212,7 @@ def run_single(
     backend: str,
     model: str,
     task: dict,
-    timeout_s: int,
+    limit_s: int,
     disp_num: int,
     mode: str | None = None,
     podman_image: str | None = None,
@@ -275,33 +356,27 @@ def run_single(
                 json.dump(oc_cfg, f, indent=2)
 
             t0 = time.monotonic()
-            timed_out = False
-            stdout = ""
-            try:
-                proc = subprocess.run(
-                    [
-                        "opencode", "run", "--standalone", "--archived", "--auto",
-                        "--format", "json", "-m", model, prompt,
-                    ],
-                    cwd=workdir,
-                    capture_output=True,
-                    text=True,
-                    timeout=timeout_s,
-                )
-                stdout = proc.stdout
-            except subprocess.TimeoutExpired as exc:
-                timed_out = True
-                raw = exc.stdout or ""
-                stdout = raw.decode("utf-8", "replace") if isinstance(raw, bytes) else raw
-
+            stdout, returncode, stopped = run_agent(
+                [
+                    "opencode", "run", "--standalone", "--archived", "--auto",
+                    "--format", "json", "-m", model, prompt,
+                ],
+                workdir,
+                limit_s,
+            )
             elapsed = round(time.monotonic() - t0, 2)
             metrics = parse_opencode_json(stdout)
-            passed, detail = grade_task(task, out_file, exec_fn=exec_fn)
-            if timed_out and not passed:
-                detail = f"TIMEOUT ({timeout_s}s); {detail}"
+            correct, detail = grade_task(task, out_file, exec_fn=exec_fn)
+            # Work finished after the limit does not count. The closing message is not work.
+            in_time = metrics["work_s"] <= limit_s
+            passed = correct and in_time
+            over = bool(stopped) or not in_time
+            if over and not passed:
+                detail = f"TIMEOUT ({stopped or 'limit'}); {detail}"
 
             return {
-                "status": "pass" if passed else "infrastructure" if metrics["provider_error"] or (not timed_out and proc.returncode) else "timeout" if timed_out else "fail",
+                "status": "pass" if passed else "infrastructure" if metrics["provider_error"] or (not stopped and returncode) else "timeout" if over else "fail",
+                "stopped": stopped,
                 "backend": backend,
                 "model": model,
                 "task_id": task["id"],
@@ -335,7 +410,7 @@ def main():
     parser.add_argument("--backends", nargs="+", default=["wayagent", "regular"])
     parser.add_argument("--models", nargs="+", default=DEFAULT_MODELS)
     parser.add_argument("--tasks", nargs="+", default=None)
-    parser.add_argument("--timeout", type=int, default=90)
+    parser.add_argument("--limit", type=int, default=90, help="standard seconds per run")
     parser.add_argument("--out", default="benchmarks/ab_results.json")
     args = parser.parse_args()
 
@@ -352,7 +427,7 @@ def main():
                 print(f"==> [{backend}] [{model}] {task['id']}...", flush=True)
                 res = None
                 for attempt in range(2):
-                    res = run_single(backend, model, task, args.timeout, disp_num)
+                    res = run_single(backend, model, task, args.limit, disp_num)
                     # Retry once if free-tier API burst rate-limited (0 steps in < 3s)
                     if res["steps"] == 0 and res["elapsed_s"] < 4.0 and attempt == 0:
                         print("    [RETRY] transient 0-step API failure; sleeping 5s...", flush=True)

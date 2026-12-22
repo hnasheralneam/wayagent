@@ -27,7 +27,7 @@ cases = [
 ("Long horizon","reconcile",[("Sum 24+65","89"),("Subtract fees of 9","80"),("Double the net","160"),("Approve","yes")]),
 ("Long horizon","migration",[("Source region: east","east"),("Target region: west","west"),("Replicas: 3","3"),("Enable TLS","yes"),("Confirm target","west")]),
 ("Long horizon","transfer",[("Enter ISSUE","ISSUE"),("Copy the code from Mousepad","REF-604"),("Reverse its digits","406"),("Confirm","yes")]),
-("Long horizon","resume",[("Enter BEGIN","BEGIN"),("Checkpoint: B7","B7"),("Session interrupted. Restore checkpoint","B7"),("Complete","yes")])
+("Long horizon","resume",[("Enter BEGIN","BEGIN"),("Checkpoint: B7","B7"),("Session interrupted. Restore checkpoint","B7"),("Finish resuming","yes")])
 ]
 
 

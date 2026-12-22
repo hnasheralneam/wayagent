@@ -9,7 +9,7 @@ from unittest.mock import patch
 from campaign import ROOT, key, matrix, tasks
 from PIL import Image
 from report import FIELDS, SITE, collect
-from run_ab_bench import grade_task, parse_opencode_json
+from run_ab_bench import grade_task, parse_opencode_json, run_agent
 
 
 class Lab(unittest.TestCase):
@@ -84,6 +84,33 @@ class Lab(unittest.TestCase):
             ],
             [1, 1, 1, 0.1],
         )
+
+    def test_standard_time_ignores_endpoint_speed(self):
+        def tool(ms, at):
+            return dict(type="tool_use", timestamp=at, part=dict(state=dict(status="completed", time=dict(start=at, end=at + ms))))
+
+        def step(out, reasoning, at):
+            return dict(type="step_finish", timestamp=at, part=dict(tokens=dict(input=5000, output=out, reasoning=reasoning)))
+
+        for pace in (1, 50):  # the same run on a fast and on a slow endpoint
+            events = [tool(2000, 10 * pace), step(100, 200, 20 * pace), step(400, 0, 90 * pace)]
+            m = parse_opencode_json("\n".join(map(json.dumps, events)))
+            self.assertEqual(
+                [m[k] for k in ("desktop_s", "generated_tokens", "standard_s", "work_s")],
+                [2.0, 700, 9.0, 5.0],
+            )
+
+    def test_agent_is_stopped_at_the_limit(self):
+        import sys
+
+        step = json.dumps(dict(type="step_finish", part=dict(tokens=dict(output=60))))
+        loop = f"import time\nwhile True: print({step!r}, flush=True); time.sleep(.01)"
+        out, _, stopped = run_agent([sys.executable, "-c", loop], ".", 1)
+        self.assertEqual((stopped, out.count("step_finish")), ("limit", 2))
+        out, code, stopped = run_agent([sys.executable, "-c", f"print({step!r})"], ".", 1)
+        self.assertEqual((stopped, code), (None, 0))
+        out, _, stopped = run_agent([sys.executable, "-c", "import time; time.sleep(30)"], ".", 0.05)
+        self.assertEqual(stopped, "wall")
 
     def test_public_snapshot(self):
         history = json.loads((ROOT / "ab_results_all.json").read_text())
