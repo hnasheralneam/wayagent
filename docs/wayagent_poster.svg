@@ -100,31 +100,31 @@
   </g>
 
   <!-- 4. Big Metrics Strip (3 Stat Cards) -->
-  <!-- Card 1: 3.0x -->
+  <!-- Card 1: 73.3% -->
   <g transform="translate(76, 1086)">
     <rect x="10" y="10" width="328" height="222" rx="18" fill="#111111"/>
     <rect x="0" y="0" width="328" height="222" rx="18" fill="#FFE600" stroke="#111111" stroke-width="5"/>
-    <text x="164" y="106" text-anchor="middle" font-family="'DejaVu Sans', sans-serif" font-size="88" font-weight="900" fill="#111111">3.0×</text>
-    <text x="164" y="154" text-anchor="middle" font-family="'DejaVu Sans', sans-serif" font-size="23" font-weight="900" fill="#111111">HIGHER PASS RATE</text>
-    <text x="164" y="190" text-anchor="middle" font-family="'DejaVu Sans Mono', monospace" font-size="18" font-weight="700" fill="#111111">14 models · 179 A/B runs</text>
+    <text x="164" y="104" text-anchor="middle" font-family="'DejaVu Sans', sans-serif" font-size="80" font-weight="900" fill="#111111">73.3%</text>
+    <text x="164" y="152" text-anchor="middle" font-family="'DejaVu Sans', sans-serif" font-size="21" font-weight="900" fill="#111111">PASS RATE ON 32 TASKS</text>
+    <text x="164" y="188" text-anchor="middle" font-family="'DejaVu Sans Mono', monospace" font-size="18" font-weight="700" fill="#111111">vs 60.5% Xvfb (+12.8 pp)</text>
   </g>
 
-  <!-- Card 2: 2.2x -->
+  <!-- Card 2: 84% -->
   <g transform="translate(436, 1086)">
     <rect x="10" y="10" width="328" height="222" rx="18" fill="#111111"/>
     <rect x="0" y="0" width="328" height="222" rx="18" fill="#38BDF8" stroke="#111111" stroke-width="5"/>
-    <text x="164" y="106" text-anchor="middle" font-family="'DejaVu Sans', sans-serif" font-size="88" font-weight="900" fill="#111111">2.2×</text>
-    <text x="164" y="154" text-anchor="middle" font-family="'DejaVu Sans', sans-serif" font-size="22" font-weight="900" fill="#111111">FASTER ON HARD TASKS</text>
-    <text x="164" y="190" text-anchor="middle" font-family="'DejaVu Sans Mono', monospace" font-size="18" font-weight="700" fill="#111111">qwen4-35b: 6/8 vs 3/8</text>
+    <text x="164" y="104" text-anchor="middle" font-family="'DejaVu Sans', sans-serif" font-size="86" font-weight="900" fill="#111111">84%</text>
+    <text x="164" y="152" text-anchor="middle" font-family="'DejaVu Sans', sans-serif" font-size="21" font-weight="900" fill="#111111">FEWER SCREENSHOTS</text>
+    <text x="164" y="188" text-anchor="middle" font-family="'DejaVu Sans Mono', monospace" font-size="18" font-weight="700" fill="#111111">175 vs 1,093 (182 pairs)</text>
   </g>
 
-  <!-- Card 3: 71% -->
+  <!-- Card 3: 50% -->
   <g transform="translate(796, 1086)">
     <rect x="10" y="10" width="328" height="222" rx="18" fill="#111111"/>
     <rect x="0" y="0" width="328" height="222" rx="18" fill="#4ADE80" stroke="#111111" stroke-width="5"/>
-    <text x="164" y="106" text-anchor="middle" font-family="'DejaVu Sans', sans-serif" font-size="88" font-weight="900" fill="#111111">71%</text>
-    <text x="164" y="154" text-anchor="middle" font-family="'DejaVu Sans', sans-serif" font-size="23" font-weight="900" fill="#111111">FEWER TOKENS</text>
-    <text x="164" y="190" text-anchor="middle" font-family="'DejaVu Sans Mono', monospace" font-size="17" font-weight="700" fill="#111111">0 vision tok · 0% idle CPU</text>
+    <text x="164" y="104" text-anchor="middle" font-family="'DejaVu Sans', sans-serif" font-size="86" font-weight="900" fill="#111111">50%</text>
+    <text x="164" y="152" text-anchor="middle" font-family="'DejaVu Sans', sans-serif" font-size="21" font-weight="900" fill="#111111">TEXT-ONLY MODELS PASS</text>
+    <text x="164" y="188" text-anchor="middle" font-family="'DejaVu Sans Mono', monospace" font-size="18" font-weight="700" fill="#111111">0 vision · 0% idle CPU</text>
   </g>
 
   <!-- 5. Bottom Feature Pills -->
@@ -157,5 +157,5 @@
   </g>
 
   <!-- 6. Footer -->
-  <text x="600" y="1526" text-anchor="middle" font-family="'DejaVu Sans Mono', monospace" font-size="24" font-weight="800" fill="#111111" letter-spacing="1">OPEN SOURCE (MIT / APACHE-2.0)  •  14 MODELS BENCHMARKED</text>
+  <text x="600" y="1526" text-anchor="middle" font-family="'DejaVu Sans Mono', monospace" font-size="23" font-weight="800" fill="#111111" letter-spacing="1">OPEN SOURCE (MIT / APACHE-2.0)  •  873 SCORED RUNS · 32 TASKS</text>
 </svg>
