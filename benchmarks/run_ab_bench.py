@@ -263,20 +263,10 @@ def run_single(
                         "enabled": True,
                     }
                 },
+                # Only the desktop under test. OpenCode's own tools include shell automations,
+                # sessions and file access on the host. The last matching rule wins.
                 "permission": {
-                    "bash": "deny",
-                    "read": "deny",
-                    "write": "deny",
-                    "edit": "deny",
-                    # Host-side tools cannot see the desktop under test.
-                    "glob": "deny",
-                    "grep": "deny",
-                    "list": "deny",
-                    "webfetch": "deny",
-                    "websearch": "deny",
-                    "duckduckgo_*": "deny",
-                    "task": "deny",
-                    "external_directory": "deny",
+                    "*": "deny",
                     "execute": "allow",
                     f"{mcp_name}_*": "allow",
                 },
