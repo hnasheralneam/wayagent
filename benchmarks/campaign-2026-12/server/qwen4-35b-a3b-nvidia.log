@@ -1,0 +1,323 @@
+Starting 158 jobs (mode=podman, workers=1, version=093323c6688755ac, log=results/qwen4-35b-a3b-nvidia.jsonl)
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'wayagent', 'task_id': 't1_semantic_click', 'rep': 1, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-nvidia t1_semantic_click (26.44s, steps=8, detail=got='initial-content')
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'regular', 'task_id': 't1_semantic_click', 'rep': 1, 'mode': 'paired'}
+  -> timeout regular litellm/qwen4-35b-a3b-nvidia t1_semantic_click (90.02s, steps=8, detail=TIMEOUT (90s); output file not created)
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'wayagent', 'task_id': 't9_keyboard', 'rep': 1, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-nvidia t9_keyboard (21.62s, steps=7, detail=got='keyboard:complete')
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'regular', 'task_id': 't9_keyboard', 'rep': 1, 'mode': 'paired'}
+  -> pass regular litellm/qwen4-35b-a3b-nvidia t9_keyboard (23.0s, steps=6, detail=got='keyboard:complete')
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'regular', 'task_id': 't10_unicode', 'rep': 1, 'mode': 'paired'}
+  -> pass regular litellm/qwen4-35b-a3b-nvidia t10_unicode (27.33s, steps=5, detail=got='unicode:complete')
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'wayagent', 'task_id': 't10_unicode', 'rep': 1, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-nvidia t10_unicode (28.94s, steps=9, detail=got='unicode:complete')
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'wayagent', 'task_id': 't17_revision', 'rep': 1, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-nvidia t17_revision (37.52s, steps=10, detail=got='revision:complete')
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'regular', 'task_id': 't17_revision', 'rep': 1, 'mode': 'paired'}
+  -> pass regular litellm/qwen4-35b-a3b-nvidia t17_revision (75.24s, steps=7, detail=got='revision:complete')
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'regular', 'task_id': 't18_interrupt', 'rep': 1, 'mode': 'paired'}
+  -> pass regular litellm/qwen4-35b-a3b-nvidia t18_interrupt (41.52s, steps=8, detail=got='interrupt:complete')
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'wayagent', 'task_id': 't18_interrupt', 'rep': 1, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-nvidia t18_interrupt (59.39s, steps=11, detail=got='interrupt:complete')
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'wayagent', 'task_id': 't23_delay', 'rep': 1, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-nvidia t23_delay (50.85s, steps=11, detail=got='delay:complete')
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'regular', 'task_id': 't23_delay', 'rep': 1, 'mode': 'paired'}
+  -> pass regular litellm/qwen4-35b-a3b-nvidia t23_delay (59.36s, steps=10, detail=got='delay:complete')
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'regular', 'task_id': 't24_approval', 'rep': 1, 'mode': 'paired'}
+  -> timeout regular litellm/qwen4-35b-a3b-nvidia t24_approval (90.03s, steps=6, detail=TIMEOUT (90s); output file not created)
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'wayagent', 'task_id': 't24_approval', 'rep': 1, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-nvidia t24_approval (66.78s, steps=12, detail=got='approval:complete')
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'wayagent', 'task_id': 't25_rectangle', 'rep': 1, 'mode': 'paired'}
+  -> timeout wayagent litellm/qwen4-35b-a3b-nvidia t25_rectangle (90.06s, steps=9, detail=TIMEOUT (90s); missing or invalid artifact)
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'regular', 'task_id': 't25_rectangle', 'rep': 1, 'mode': 'paired'}
+  -> timeout regular litellm/qwen4-35b-a3b-nvidia t25_rectangle (90.02s, steps=10, detail=TIMEOUT (90s); missing or invalid artifact)
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'regular', 'task_id': 't26_export', 'rep': 1, 'mode': 'paired'}
+  -> timeout regular litellm/qwen4-35b-a3b-nvidia t26_export (90.02s, steps=9, detail=TIMEOUT (90s); missing or invalid artifact)
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'wayagent', 'task_id': 't26_export', 'rep': 1, 'mode': 'paired'}
+  -> timeout wayagent litellm/qwen4-35b-a3b-nvidia t26_export (90.02s, steps=11, detail=TIMEOUT (90s); missing or invalid artifact)
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'wayagent', 'task_id': 't27_document', 'rep': 1, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-nvidia t27_document (90.02s, steps=14, detail=got='Project Atlas')
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'regular', 'task_id': 't27_document', 'rep': 1, 'mode': 'paired'}
+  -> pass regular litellm/qwen4-35b-a3b-nvidia t27_document (37.62s, steps=8, detail=got='Project Atlas')
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'regular', 'task_id': 't28_sheet', 'rep': 1, 'mode': 'paired'}
+  -> pass regular litellm/qwen4-35b-a3b-nvidia t28_sheet (60.01s, steps=9, detail=verified)
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'wayagent', 'task_id': 't28_sheet', 'rep': 1, 'mode': 'paired'}
+  -> timeout wayagent litellm/qwen4-35b-a3b-nvidia t28_sheet (90.02s, steps=8, detail=TIMEOUT (90s); missing or invalid artifact)
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'wayagent', 'task_id': 't29_reconcile', 'rep': 1, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-nvidia t29_reconcile (63.99s, steps=16, detail=got='reconcile:complete')
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'regular', 'task_id': 't29_reconcile', 'rep': 1, 'mode': 'paired'}
+  -> pass regular litellm/qwen4-35b-a3b-nvidia t29_reconcile (43.47s, steps=9, detail=got='reconcile:complete')
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'regular', 'task_id': 't30_migration', 'rep': 1, 'mode': 'paired'}
+  -> pass regular litellm/qwen4-35b-a3b-nvidia t30_migration (95.66s, steps=14, detail=got='migration:complete')
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'wayagent', 'task_id': 't30_migration', 'rep': 1, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-nvidia t30_migration (102.94s, steps=16, detail=got='migration:complete')
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'wayagent', 'task_id': 't31_transfer', 'rep': 1, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-nvidia t31_transfer (132.07s, steps=18, detail=got='transfer:complete')
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'regular', 'task_id': 't31_transfer', 'rep': 1, 'mode': 'paired'}
+  -> pass regular litellm/qwen4-35b-a3b-nvidia t31_transfer (104.02s, steps=13, detail=got='transfer:complete')
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'regular', 'task_id': 't32_resume', 'rep': 1, 'mode': 'paired'}
+  -> fail regular litellm/qwen4-35b-a3b-nvidia t32_resume (92.09s, steps=10, detail=output file not created)
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'wayagent', 'task_id': 't32_resume', 'rep': 1, 'mode': 'paired'}
+  -> timeout wayagent litellm/qwen4-35b-a3b-nvidia t32_resume (240.02s, steps=14, detail=TIMEOUT (240s); output file not created)
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'regular', 'task_id': 't1_semantic_click', 'rep': 2, 'mode': 'paired'}
+  -> pass regular litellm/qwen4-35b-a3b-nvidia t1_semantic_click (48.98s, steps=8, detail=got='initial-content')
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'wayagent', 'task_id': 't1_semantic_click', 'rep': 2, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-nvidia t1_semantic_click (22.48s, steps=7, detail=got='initial-content')
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'wayagent', 'task_id': 't2_edit_and_save', 'rep': 2, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-nvidia t2_edit_and_save (32.45s, steps=8, detail=got='WayAgent-Bench-42')
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'regular', 'task_id': 't2_edit_and_save', 'rep': 2, 'mode': 'paired'}
+  -> timeout regular litellm/qwen4-35b-a3b-nvidia t2_edit_and_save (90.02s, steps=8, detail=TIMEOUT (90s); output file not created)
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'regular', 'task_id': 't3_multi_step_form', 'rep': 2, 'mode': 'paired'}
+  -> timeout regular litellm/qwen4-35b-a3b-nvidia t3_multi_step_form (90.02s, steps=8, detail=TIMEOUT (90s); output file not created)
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'wayagent', 'task_id': 't3_multi_step_form', 'rep': 2, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-nvidia t3_multi_step_form (45.66s, steps=12, detail=got={'strict': True, 'priority': 'High', 'token': 'ALPHA-99'})
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'wayagent', 'task_id': 't4_canvas_som_grid', 'rep': 2, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-nvidia t4_canvas_som_grid (39.27s, steps=7, detail=got='HIT:GREEN')
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'regular', 'task_id': 't4_canvas_som_grid', 'rep': 2, 'mode': 'paired'}
+  -> pass regular litellm/qwen4-35b-a3b-nvidia t4_canvas_som_grid (14.61s, steps=4, detail=got='HIT:GREEN')
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'regular', 'task_id': 't5_race_modal_recovery', 'rep': 2, 'mode': 'paired'}
+  -> pass regular litellm/qwen4-35b-a3b-nvidia t5_race_modal_recovery (76.46s, steps=12, detail=got='RECOVERED-OK:7492')
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'wayagent', 'task_id': 't5_race_modal_recovery', 'rep': 2, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-nvidia t5_race_modal_recovery (48.72s, steps=12, detail=got='RECOVERED-OK:7492')
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'wayagent', 'task_id': 't6_dynamic_audit_filter', 'rep': 2, 'mode': 'paired'}
+  -> infrastructure wayagent litellm/qwen4-35b-a3b-nvidia t6_dynamic_audit_filter (1.51s, steps=0, detail=output file not created)
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'regular', 'task_id': 't6_dynamic_audit_filter', 'rep': 2, 'mode': 'paired'}
+  -> pass regular litellm/qwen4-35b-a3b-nvidia t6_dynamic_audit_filter (75.12s, steps=11, detail=got={'approved_count': 3, 'approved_total': 900, 'audit_code': 'AUD-8841', 'signed_off': True})
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'regular', 'task_id': 't7_validation_error_recovery', 'rep': 2, 'mode': 'paired'}
+  -> timeout regular litellm/qwen4-35b-a3b-nvidia t7_validation_error_recovery (90.02s, steps=8, detail=TIMEOUT (90s); output file not created)
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'wayagent', 'task_id': 't7_validation_error_recovery', 'rep': 2, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-nvidia t7_validation_error_recovery (75.53s, steps=18, detail=got={'service': 'api-prod', 'port': 8443, 'region': 'us-east', 'tls': True})
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'wayagent', 'task_id': 't8_nested_workflow_chain', 'rep': 2, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-nvidia t8_nested_workflow_chain (68.04s, steps=17, detail=got='CHAIN-77X:1294:SLA_OK')
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'regular', 'task_id': 't8_nested_workflow_chain', 'rep': 2, 'mode': 'paired'}
+  -> pass regular litellm/qwen4-35b-a3b-nvidia t8_nested_workflow_chain (90.02s, steps=13, detail=got='CHAIN-77X:1294:SLA_OK')
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'regular', 'task_id': 't9_keyboard', 'rep': 2, 'mode': 'paired'}
+  -> pass regular litellm/qwen4-35b-a3b-nvidia t9_keyboard (20.97s, steps=5, detail=got='keyboard:complete')
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'wayagent', 'task_id': 't9_keyboard', 'rep': 2, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-nvidia t9_keyboard (30.02s, steps=8, detail=got='keyboard:complete')
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'wayagent', 'task_id': 't10_unicode', 'rep': 2, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-nvidia t10_unicode (32.52s, steps=8, detail=got='unicode:complete')
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'regular', 'task_id': 't10_unicode', 'rep': 2, 'mode': 'paired'}
+  -> pass regular litellm/qwen4-35b-a3b-nvidia t10_unicode (29.74s, steps=7, detail=got='unicode:complete')
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'regular', 'task_id': 't11_options', 'rep': 2, 'mode': 'paired'}
+  -> pass regular litellm/qwen4-35b-a3b-nvidia t11_options (38.3s, steps=8, detail=got='options:complete')
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'wayagent', 'task_id': 't11_options', 'rep': 2, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-nvidia t11_options (72.71s, steps=17, detail=got='options:complete')
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'wayagent', 'task_id': 't12_address', 'rep': 2, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-nvidia t12_address (50.01s, steps=10, detail=got='address:complete')
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'regular', 'task_id': 't12_address', 'rep': 2, 'mode': 'paired'}
+  -> timeout regular litellm/qwen4-35b-a3b-nvidia t12_address (90.03s, steps=7, detail=TIMEOUT (90s); output file not created)
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'regular', 'task_id': 't13_review', 'rep': 2, 'mode': 'paired'}
+  -> timeout regular litellm/qwen4-35b-a3b-nvidia t13_review (90.02s, steps=10, detail=TIMEOUT (90s); output file not created)
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'wayagent', 'task_id': 't13_review', 'rep': 2, 'mode': 'paired'}
+  -> timeout wayagent litellm/qwen4-35b-a3b-nvidia t13_review (90.03s, steps=11, detail=TIMEOUT (90s); output file not created)
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'wayagent', 'task_id': 't14_filter', 'rep': 2, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-nvidia t14_filter (30.92s, steps=7, detail=got='filter:complete')
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'regular', 'task_id': 't14_filter', 'rep': 2, 'mode': 'paired'}
+  -> pass regular litellm/qwen4-35b-a3b-nvidia t14_filter (34.1s, steps=5, detail=got='filter:complete')
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'regular', 'task_id': 't15_balance', 'rep': 2, 'mode': 'paired'}
+  -> pass regular litellm/qwen4-35b-a3b-nvidia t15_balance (25.15s, steps=5, detail=got='balance:complete')
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'wayagent', 'task_id': 't15_balance', 'rep': 2, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-nvidia t15_balance (31.94s, steps=9, detail=got='balance:complete')
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'wayagent', 'task_id': 't16_route', 'rep': 2, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-nvidia t16_route (23.74s, steps=7, detail=got='route:complete')
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'regular', 'task_id': 't16_route', 'rep': 2, 'mode': 'paired'}
+  -> pass regular litellm/qwen4-35b-a3b-nvidia t16_route (29.35s, steps=7, detail=got='route:complete')
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'regular', 'task_id': 't17_revision', 'rep': 2, 'mode': 'paired'}
+  -> pass regular litellm/qwen4-35b-a3b-nvidia t17_revision (62.78s, steps=6, detail=got='revision:complete')
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'wayagent', 'task_id': 't17_revision', 'rep': 2, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-nvidia t17_revision (82.35s, steps=12, detail=got='revision:complete')
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'wayagent', 'task_id': 't18_interrupt', 'rep': 2, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-nvidia t18_interrupt (41.05s, steps=9, detail=got='interrupt:complete')
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'regular', 'task_id': 't18_interrupt', 'rep': 2, 'mode': 'paired'}
+  -> pass regular litellm/qwen4-35b-a3b-nvidia t18_interrupt (35.86s, steps=8, detail=got='interrupt:complete')
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'regular', 'task_id': 't19_sequence', 'rep': 2, 'mode': 'paired'}
+  -> pass regular litellm/qwen4-35b-a3b-nvidia t19_sequence (30.03s, steps=5, detail=got='sequence:complete')
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'wayagent', 'task_id': 't19_sequence', 'rep': 2, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-nvidia t19_sequence (30.08s, steps=9, detail=got='sequence:complete')
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'wayagent', 'task_id': 't20_position', 'rep': 2, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-nvidia t20_position (80.44s, steps=9, detail=got='position:complete')
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'regular', 'task_id': 't20_position', 'rep': 2, 'mode': 'paired'}
+  -> pass regular litellm/qwen4-35b-a3b-nvidia t20_position (30.0s, steps=5, detail=got='position:complete')
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'regular', 'task_id': 't21_drag', 'rep': 2, 'mode': 'paired'}
+  -> pass regular litellm/qwen4-35b-a3b-nvidia t21_drag (22.36s, steps=5, detail=got='drag:complete')
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'wayagent', 'task_id': 't21_drag', 'rep': 2, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-nvidia t21_drag (42.03s, steps=7, detail=got='drag:complete')
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'wayagent', 'task_id': 't22_windows', 'rep': 2, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-nvidia t22_windows (43.76s, steps=12, detail=got='windows:complete')
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'regular', 'task_id': 't22_windows', 'rep': 2, 'mode': 'paired'}
+  -> pass regular litellm/qwen4-35b-a3b-nvidia t22_windows (77.91s, steps=12, detail=got='windows:complete')
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'regular', 'task_id': 't23_delay', 'rep': 2, 'mode': 'paired'}
+  -> timeout regular litellm/qwen4-35b-a3b-nvidia t23_delay (90.02s, steps=14, detail=TIMEOUT (90s); output file not created)
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'wayagent', 'task_id': 't23_delay', 'rep': 2, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-nvidia t23_delay (44.76s, steps=11, detail=got='delay:complete')
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'wayagent', 'task_id': 't24_approval', 'rep': 2, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-nvidia t24_approval (68.39s, steps=16, detail=got='approval:complete')
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'regular', 'task_id': 't24_approval', 'rep': 2, 'mode': 'paired'}
+  -> timeout regular litellm/qwen4-35b-a3b-nvidia t24_approval (90.02s, steps=6, detail=TIMEOUT (90s); output file not created)
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'regular', 'task_id': 't25_rectangle', 'rep': 2, 'mode': 'paired'}
+  -> pass regular litellm/qwen4-35b-a3b-nvidia t25_rectangle (70.06s, steps=9, detail=verified)
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'wayagent', 'task_id': 't25_rectangle', 'rep': 2, 'mode': 'paired'}
+  -> timeout wayagent litellm/qwen4-35b-a3b-nvidia t25_rectangle (90.02s, steps=11, detail=TIMEOUT (90s); missing or invalid artifact)
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'wayagent', 'task_id': 't26_export', 'rep': 2, 'mode': 'paired'}
+  -> timeout wayagent litellm/qwen4-35b-a3b-nvidia t26_export (90.02s, steps=11, detail=TIMEOUT (90s); missing or invalid artifact)
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'regular', 'task_id': 't26_export', 'rep': 2, 'mode': 'paired'}
+  -> timeout regular litellm/qwen4-35b-a3b-nvidia t26_export (90.03s, steps=5, detail=TIMEOUT (90s); missing or invalid artifact)
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'regular', 'task_id': 't27_document', 'rep': 2, 'mode': 'paired'}
+  -> pass regular litellm/qwen4-35b-a3b-nvidia t27_document (90.02s, steps=8, detail=got='Project Atlas')
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'wayagent', 'task_id': 't27_document', 'rep': 2, 'mode': 'paired'}
+  -> timeout wayagent litellm/qwen4-35b-a3b-nvidia t27_document (90.06s, steps=8, detail=TIMEOUT (90s); output file not created)
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'wayagent', 'task_id': 't28_sheet', 'rep': 2, 'mode': 'paired'}
+  -> timeout wayagent litellm/qwen4-35b-a3b-nvidia t28_sheet (90.01s, steps=12, detail=TIMEOUT (90s); missing or invalid artifact)
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'regular', 'task_id': 't28_sheet', 'rep': 2, 'mode': 'paired'}
+  -> pass regular litellm/qwen4-35b-a3b-nvidia t28_sheet (72.78s, steps=9, detail=verified)
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'regular', 'task_id': 't29_reconcile', 'rep': 2, 'mode': 'paired'}
+  -> pass regular litellm/qwen4-35b-a3b-nvidia t29_reconcile (42.81s, steps=9, detail=got='reconcile:complete')
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'wayagent', 'task_id': 't29_reconcile', 'rep': 2, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-nvidia t29_reconcile (139.26s, steps=15, detail=got='reconcile:complete')
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'wayagent', 'task_id': 't30_migration', 'rep': 2, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-nvidia t30_migration (94.45s, steps=12, detail=got='migration:complete')
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'regular', 'task_id': 't30_migration', 'rep': 2, 'mode': 'paired'}
+  -> pass regular litellm/qwen4-35b-a3b-nvidia t30_migration (86.73s, steps=10, detail=got='migration:complete')
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'regular', 'task_id': 't31_transfer', 'rep': 2, 'mode': 'paired'}
+  -> pass regular litellm/qwen4-35b-a3b-nvidia t31_transfer (148.55s, steps=12, detail=got='transfer:complete')
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'wayagent', 'task_id': 't31_transfer', 'rep': 2, 'mode': 'paired'}
+  -> timeout wayagent litellm/qwen4-35b-a3b-nvidia t31_transfer (240.03s, steps=17, detail=TIMEOUT (240s); output file not created)
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'wayagent', 'task_id': 't32_resume', 'rep': 2, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-nvidia t32_resume (138.34s, steps=14, detail=got='resume:complete')
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'regular', 'task_id': 't32_resume', 'rep': 2, 'mode': 'paired'}
+  -> pass regular litellm/qwen4-35b-a3b-nvidia t32_resume (68.96s, steps=11, detail=got='resume:complete')
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'wayagent', 'task_id': 't1_semantic_click', 'rep': 3, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-nvidia t1_semantic_click (25.21s, steps=6, detail=got='initial-content')
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'regular', 'task_id': 't1_semantic_click', 'rep': 3, 'mode': 'paired'}
+  -> pass regular litellm/qwen4-35b-a3b-nvidia t1_semantic_click (61.39s, steps=8, detail=got='initial-content')
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'regular', 'task_id': 't2_edit_and_save', 'rep': 3, 'mode': 'paired'}
+  -> timeout regular litellm/qwen4-35b-a3b-nvidia t2_edit_and_save (90.02s, steps=8, detail=TIMEOUT (90s); output file not created)
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'wayagent', 'task_id': 't2_edit_and_save', 'rep': 3, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-nvidia t2_edit_and_save (32.61s, steps=8, detail=got='WayAgent-Bench-42')
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'wayagent', 'task_id': 't3_multi_step_form', 'rep': 3, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-nvidia t3_multi_step_form (43.32s, steps=12, detail=got={'strict': True, 'priority': 'High', 'token': 'ALPHA-99'})
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'regular', 'task_id': 't3_multi_step_form', 'rep': 3, 'mode': 'paired'}
+  -> pass regular litellm/qwen4-35b-a3b-nvidia t3_multi_step_form (58.97s, steps=11, detail=got={'strict': True, 'priority': 'High', 'token': 'ALPHA-99'})
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'regular', 'task_id': 't4_canvas_som_grid', 'rep': 3, 'mode': 'paired'}
+  -> pass regular litellm/qwen4-35b-a3b-nvidia t4_canvas_som_grid (19.65s, steps=5, detail=got='HIT:GREEN')
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'wayagent', 'task_id': 't4_canvas_som_grid', 'rep': 3, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-nvidia t4_canvas_som_grid (64.15s, steps=7, detail=got='HIT:GREEN')
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'wayagent', 'task_id': 't5_race_modal_recovery', 'rep': 3, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-nvidia t5_race_modal_recovery (33.39s, steps=12, detail=got='RECOVERED-OK:7492')
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'regular', 'task_id': 't5_race_modal_recovery', 'rep': 3, 'mode': 'paired'}
+  -> timeout regular litellm/qwen4-35b-a3b-nvidia t5_race_modal_recovery (90.04s, steps=7, detail=TIMEOUT (90s); output file not created)
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'regular', 'task_id': 't6_dynamic_audit_filter', 'rep': 3, 'mode': 'paired'}
+  -> timeout regular litellm/qwen4-35b-a3b-nvidia t6_dynamic_audit_filter (90.04s, steps=7, detail=TIMEOUT (90s); output file not created)
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'wayagent', 'task_id': 't6_dynamic_audit_filter', 'rep': 3, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-nvidia t6_dynamic_audit_filter (55.64s, steps=14, detail=got={'approved_count': 3, 'approved_total': 900, 'audit_code': 'AUD-8841', 'signed_off': True})
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'wayagent', 'task_id': 't7_validation_error_recovery', 'rep': 3, 'mode': 'paired'}
+  -> fail wayagent litellm/qwen4-35b-a3b-nvidia t7_validation_error_recovery (81.04s, steps=10, detail=got={'service': 'svc-prod', 'port': 8443, 'region': 'us-east', 'tls': True})
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'regular', 'task_id': 't7_validation_error_recovery', 'rep': 3, 'mode': 'paired'}
+  -> pass regular litellm/qwen4-35b-a3b-nvidia t7_validation_error_recovery (70.21s, steps=10, detail=got={'service': 'api-prod', 'port': 8443, 'region': 'us-east', 'tls': True})
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'regular', 'task_id': 't8_nested_workflow_chain', 'rep': 3, 'mode': 'paired'}
+  -> pass regular litellm/qwen4-35b-a3b-nvidia t8_nested_workflow_chain (87.18s, steps=12, detail=got='CHAIN-77X:1294:SLA_OK')
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'wayagent', 'task_id': 't8_nested_workflow_chain', 'rep': 3, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-nvidia t8_nested_workflow_chain (66.68s, steps=18, detail=got='CHAIN-77X:1294:SLA_OK')
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'wayagent', 'task_id': 't9_keyboard', 'rep': 3, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-nvidia t9_keyboard (28.22s, steps=8, detail=got='keyboard:complete')
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'regular', 'task_id': 't9_keyboard', 'rep': 3, 'mode': 'paired'}
+  -> pass regular litellm/qwen4-35b-a3b-nvidia t9_keyboard (19.49s, steps=4, detail=got='keyboard:complete')
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'regular', 'task_id': 't10_unicode', 'rep': 3, 'mode': 'paired'}
+  -> pass regular litellm/qwen4-35b-a3b-nvidia t10_unicode (25.27s, steps=6, detail=got='unicode:complete')
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'wayagent', 'task_id': 't10_unicode', 'rep': 3, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-nvidia t10_unicode (30.08s, steps=10, detail=got='unicode:complete')
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'wayagent', 'task_id': 't11_options', 'rep': 3, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-nvidia t11_options (44.96s, steps=11, detail=got='options:complete')
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'regular', 'task_id': 't11_options', 'rep': 3, 'mode': 'paired'}
+  -> pass regular litellm/qwen4-35b-a3b-nvidia t11_options (38.17s, steps=9, detail=got='options:complete')
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'regular', 'task_id': 't12_address', 'rep': 3, 'mode': 'paired'}
+  -> timeout regular litellm/qwen4-35b-a3b-nvidia t12_address (90.03s, steps=8, detail=TIMEOUT (90s); output file not created)
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'wayagent', 'task_id': 't12_address', 'rep': 3, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-nvidia t12_address (67.0s, steps=10, detail=got='address:complete')
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'wayagent', 'task_id': 't13_review', 'rep': 3, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-nvidia t13_review (77.99s, steps=19, detail=got='review:complete')
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'regular', 'task_id': 't13_review', 'rep': 3, 'mode': 'paired'}
+  -> timeout regular litellm/qwen4-35b-a3b-nvidia t13_review (90.03s, steps=10, detail=TIMEOUT (90s); output file not created)
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'regular', 'task_id': 't14_filter', 'rep': 3, 'mode': 'paired'}
+  -> pass regular litellm/qwen4-35b-a3b-nvidia t14_filter (45.69s, steps=6, detail=got='filter:complete')
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'wayagent', 'task_id': 't14_filter', 'rep': 3, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-nvidia t14_filter (28.14s, steps=7, detail=got='filter:complete')
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'wayagent', 'task_id': 't15_balance', 'rep': 3, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-nvidia t15_balance (36.57s, steps=7, detail=got='balance:complete')
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'regular', 'task_id': 't15_balance', 'rep': 3, 'mode': 'paired'}
+  -> pass regular litellm/qwen4-35b-a3b-nvidia t15_balance (24.03s, steps=4, detail=got='balance:complete')
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'regular', 'task_id': 't16_route', 'rep': 3, 'mode': 'paired'}
+  -> pass regular litellm/qwen4-35b-a3b-nvidia t16_route (25.62s, steps=5, detail=got='route:complete')
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'wayagent', 'task_id': 't16_route', 'rep': 3, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-nvidia t16_route (28.05s, steps=7, detail=got='route:complete')
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'wayagent', 'task_id': 't17_revision', 'rep': 3, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-nvidia t17_revision (49.45s, steps=12, detail=got='revision:complete')
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'regular', 'task_id': 't17_revision', 'rep': 3, 'mode': 'paired'}
+  -> pass regular litellm/qwen4-35b-a3b-nvidia t17_revision (68.87s, steps=7, detail=got='revision:complete')
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'regular', 'task_id': 't18_interrupt', 'rep': 3, 'mode': 'paired'}
+  -> pass regular litellm/qwen4-35b-a3b-nvidia t18_interrupt (39.74s, steps=8, detail=got='interrupt:complete')
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'wayagent', 'task_id': 't18_interrupt', 'rep': 3, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-nvidia t18_interrupt (29.28s, steps=9, detail=got='interrupt:complete')
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'wayagent', 'task_id': 't19_sequence', 'rep': 3, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-nvidia t19_sequence (34.61s, steps=9, detail=got='sequence:complete')
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'regular', 'task_id': 't19_sequence', 'rep': 3, 'mode': 'paired'}
+  -> pass regular litellm/qwen4-35b-a3b-nvidia t19_sequence (21.63s, steps=6, detail=got='sequence:complete')
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'regular', 'task_id': 't20_position', 'rep': 3, 'mode': 'paired'}
+  -> pass regular litellm/qwen4-35b-a3b-nvidia t20_position (25.31s, steps=5, detail=got='position:complete')
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'wayagent', 'task_id': 't20_position', 'rep': 3, 'mode': 'paired'}
+  -> timeout wayagent litellm/qwen4-35b-a3b-nvidia t20_position (90.03s, steps=6, detail=TIMEOUT (90s); output file not created)
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'wayagent', 'task_id': 't21_drag', 'rep': 3, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-nvidia t21_drag (33.57s, steps=7, detail=got='drag:complete')
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'regular', 'task_id': 't21_drag', 'rep': 3, 'mode': 'paired'}
+  -> pass regular litellm/qwen4-35b-a3b-nvidia t21_drag (22.2s, steps=6, detail=got='drag:complete')
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'regular', 'task_id': 't22_windows', 'rep': 3, 'mode': 'paired'}
+  -> pass regular litellm/qwen4-35b-a3b-nvidia t22_windows (35.32s, steps=8, detail=got='windows:complete')
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'wayagent', 'task_id': 't22_windows', 'rep': 3, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-nvidia t22_windows (41.26s, steps=11, detail=got='windows:complete')
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'wayagent', 'task_id': 't23_delay', 'rep': 3, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-nvidia t23_delay (45.43s, steps=12, detail=got='delay:complete')
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'regular', 'task_id': 't23_delay', 'rep': 3, 'mode': 'paired'}
+  -> timeout regular litellm/qwen4-35b-a3b-nvidia t23_delay (90.03s, steps=9, detail=TIMEOUT (90s); output file not created)
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'regular', 'task_id': 't24_approval', 'rep': 3, 'mode': 'paired'}
+  -> timeout regular litellm/qwen4-35b-a3b-nvidia t24_approval (90.02s, steps=6, detail=TIMEOUT (90s); output file not created)
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'wayagent', 'task_id': 't24_approval', 'rep': 3, 'mode': 'paired'}
+  -> timeout wayagent litellm/qwen4-35b-a3b-nvidia t24_approval (90.02s, steps=10, detail=TIMEOUT (90s); output file not created)
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'wayagent', 'task_id': 't25_rectangle', 'rep': 3, 'mode': 'paired'}
+  -> timeout wayagent litellm/qwen4-35b-a3b-nvidia t25_rectangle (90.03s, steps=11, detail=TIMEOUT (90s); missing or invalid artifact)
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'regular', 'task_id': 't25_rectangle', 'rep': 3, 'mode': 'paired'}
+  -> timeout regular litellm/qwen4-35b-a3b-nvidia t25_rectangle (90.03s, steps=11, detail=TIMEOUT (90s); missing or invalid artifact)
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'regular', 'task_id': 't26_export', 'rep': 3, 'mode': 'paired'}
+  -> timeout regular litellm/qwen4-35b-a3b-nvidia t26_export (90.03s, steps=6, detail=TIMEOUT (90s); missing or invalid artifact)
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'wayagent', 'task_id': 't26_export', 'rep': 3, 'mode': 'paired'}
+  -> timeout wayagent litellm/qwen4-35b-a3b-nvidia t26_export (90.06s, steps=8, detail=TIMEOUT (90s); missing or invalid artifact)
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'wayagent', 'task_id': 't27_document', 'rep': 3, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-nvidia t27_document (90.02s, steps=18, detail=got='Project Atlas')
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'regular', 'task_id': 't27_document', 'rep': 3, 'mode': 'paired'}
+  -> pass regular litellm/qwen4-35b-a3b-nvidia t27_document (35.04s, steps=8, detail=got='Project Atlas')
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'regular', 'task_id': 't28_sheet', 'rep': 3, 'mode': 'paired'}
+  -> pass regular litellm/qwen4-35b-a3b-nvidia t28_sheet (66.39s, steps=9, detail=verified)
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'wayagent', 'task_id': 't28_sheet', 'rep': 3, 'mode': 'paired'}
+  -> timeout wayagent litellm/qwen4-35b-a3b-nvidia t28_sheet (90.02s, steps=6, detail=TIMEOUT (90s); missing or invalid artifact)
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'wayagent', 'task_id': 't29_reconcile', 'rep': 3, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-nvidia t29_reconcile (82.26s, steps=15, detail=got='reconcile:complete')
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'regular', 'task_id': 't29_reconcile', 'rep': 3, 'mode': 'paired'}
+  -> pass regular litellm/qwen4-35b-a3b-nvidia t29_reconcile (41.64s, steps=8, detail=got='reconcile:complete')
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'regular', 'task_id': 't30_migration', 'rep': 3, 'mode': 'paired'}
+  -> pass regular litellm/qwen4-35b-a3b-nvidia t30_migration (120.57s, steps=11, detail=got='migration:complete')
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'wayagent', 'task_id': 't30_migration', 'rep': 3, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-nvidia t30_migration (197.47s, steps=19, detail=got='migration:complete')
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'wayagent', 'task_id': 't31_transfer', 'rep': 3, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-nvidia t31_transfer (197.25s, steps=21, detail=got='transfer:complete')
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'regular', 'task_id': 't31_transfer', 'rep': 3, 'mode': 'paired'}
+  -> timeout regular litellm/qwen4-35b-a3b-nvidia t31_transfer (240.02s, steps=14, detail=TIMEOUT (240s); output file not created)
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'regular', 'task_id': 't32_resume', 'rep': 3, 'mode': 'paired'}
+  -> fail regular litellm/qwen4-35b-a3b-nvidia t32_resume (108.07s, steps=11, detail=output file not created)
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'wayagent', 'task_id': 't32_resume', 'rep': 3, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-nvidia t32_resume (144.55s, steps=16, detail=got='resume:complete')
+PASS 1 scored 191/192
+Starting 1 jobs (mode=podman, workers=1, version=093323c6688755ac, log=results/qwen4-35b-a3b-nvidia.jsonl)
+{'model': 'litellm/qwen4-35b-a3b-nvidia', 'backend': 'wayagent', 'task_id': 't6_dynamic_audit_filter', 'rep': 2, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-nvidia t6_dynamic_audit_filter (56.11s, steps=14, detail=got={'approved_count': 3, 'approved_total': 900, 'audit_code': 'AUD-8841', 'signed_off': True})
+PASS 2 scored 192/192
+FINISHED

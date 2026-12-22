@@ -1,0 +1,295 @@
+Starting 146 jobs (mode=podman, workers=2, version=093323c6688755ac, log=results/qwen4-35b-a3b-intel.jsonl)
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'regular', 'task_id': 't2_edit_and_save', 'rep': 1, 'mode': 'paired'}
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'wayagent', 'task_id': 't2_edit_and_save', 'rep': 1, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-intel t2_edit_and_save (19.05s, steps=8, detail=got='WayAgent-Bench-42')
+  -> pass regular litellm/qwen4-35b-a3b-intel t2_edit_and_save (37.19s, steps=9, detail=got='WayAgent-Bench-42')
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'wayagent', 'task_id': 't5_race_modal_recovery', 'rep': 1, 'mode': 'paired'}
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'regular', 'task_id': 't5_race_modal_recovery', 'rep': 1, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-intel t5_race_modal_recovery (35.15s, steps=12, detail=got='RECOVERED-OK:7492')
+  -> timeout regular litellm/qwen4-35b-a3b-intel t5_race_modal_recovery (90.02s, steps=14, detail=TIMEOUT (90s); output file not created)
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'wayagent', 'task_id': 't11_options', 'rep': 1, 'mode': 'paired'}
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'regular', 'task_id': 't11_options', 'rep': 1, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-intel t11_options (25.05s, steps=14, detail=got='options:complete')
+  -> pass regular litellm/qwen4-35b-a3b-intel t11_options (20.26s, steps=10, detail=got='options:complete')
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'regular', 'task_id': 't12_address', 'rep': 1, 'mode': 'paired'}
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'wayagent', 'task_id': 't12_address', 'rep': 1, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-intel t12_address (64.63s, steps=13, detail=got='address:complete')
+  -> timeout regular litellm/qwen4-35b-a3b-intel t12_address (90.02s, steps=10, detail=TIMEOUT (90s); output file not created)
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'regular', 'task_id': 't26_export', 'rep': 1, 'mode': 'paired'}
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'wayagent', 'task_id': 't26_export', 'rep': 1, 'mode': 'paired'}
+  -> timeout wayagent litellm/qwen4-35b-a3b-intel t26_export (90.03s, steps=13, detail=TIMEOUT (90s); missing or invalid artifact)
+  -> timeout regular litellm/qwen4-35b-a3b-intel t26_export (90.02s, steps=10, detail=TIMEOUT (90s); missing or invalid artifact)
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'wayagent', 'task_id': 't27_document', 'rep': 1, 'mode': 'paired'}
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'regular', 'task_id': 't27_document', 'rep': 1, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-intel t27_document (50.71s, steps=17, detail=got='Project Atlas')
+  -> pass regular litellm/qwen4-35b-a3b-intel t27_document (42.75s, steps=14, detail=got='Project Atlas')
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'wayagent', 'task_id': 't29_reconcile', 'rep': 1, 'mode': 'paired'}
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'regular', 'task_id': 't29_reconcile', 'rep': 1, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-intel t29_reconcile (38.76s, steps=11, detail=got='reconcile:complete')
+  -> pass regular litellm/qwen4-35b-a3b-intel t29_reconcile (36.79s, steps=7, detail=got='reconcile:complete')
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'regular', 'task_id': 't30_migration', 'rep': 1, 'mode': 'paired'}
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'wayagent', 'task_id': 't30_migration', 'rep': 1, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-intel t30_migration (55.49s, steps=20, detail=got='migration:complete')
+  -> pass regular litellm/qwen4-35b-a3b-intel t30_migration (59.34s, steps=13, detail=got='migration:complete')
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'regular', 'task_id': 't32_resume', 'rep': 1, 'mode': 'paired'}
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'wayagent', 'task_id': 't32_resume', 'rep': 1, 'mode': 'paired'}
+  -> pass regular litellm/qwen4-35b-a3b-intel t32_resume (37.69s, steps=10, detail=got='resume:complete')
+  -> pass wayagent litellm/qwen4-35b-a3b-intel t32_resume (141.73s, steps=22, detail=got='resume:complete')
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'regular', 'task_id': 't1_semantic_click', 'rep': 2, 'mode': 'paired'}
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'wayagent', 'task_id': 't1_semantic_click', 'rep': 2, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-intel t1_semantic_click (12.18s, steps=7, detail=got='initial-content')
+  -> timeout regular litellm/qwen4-35b-a3b-intel t1_semantic_click (90.02s, steps=12, detail=TIMEOUT (90s); output file not created)
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'wayagent', 'task_id': 't2_edit_and_save', 'rep': 2, 'mode': 'paired'}
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'regular', 'task_id': 't2_edit_and_save', 'rep': 2, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-intel t2_edit_and_save (19.62s, steps=8, detail=got='WayAgent-Bench-42')
+  -> pass regular litellm/qwen4-35b-a3b-intel t2_edit_and_save (58.78s, steps=10, detail=got='WayAgent-Bench-42')
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'regular', 'task_id': 't3_multi_step_form', 'rep': 2, 'mode': 'paired'}
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'wayagent', 'task_id': 't3_multi_step_form', 'rep': 2, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-intel t3_multi_step_form (21.75s, steps=10, detail=got={'strict': True, 'priority': 'High', 'token': 'ALPHA-99'})
+  -> pass regular litellm/qwen4-35b-a3b-intel t3_multi_step_form (45.39s, steps=12, detail=got={'strict': True, 'priority': 'High', 'token': 'ALPHA-99'})
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'wayagent', 'task_id': 't4_canvas_som_grid', 'rep': 2, 'mode': 'paired'}
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'regular', 'task_id': 't4_canvas_som_grid', 'rep': 2, 'mode': 'paired'}
+  -> pass regular litellm/qwen4-35b-a3b-intel t4_canvas_som_grid (9.35s, steps=5, detail=got='HIT:GREEN')
+  -> pass wayagent litellm/qwen4-35b-a3b-intel t4_canvas_som_grid (29.69s, steps=8, detail=got='HIT:GREEN')
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'regular', 'task_id': 't5_race_modal_recovery', 'rep': 2, 'mode': 'paired'}
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'wayagent', 'task_id': 't5_race_modal_recovery', 'rep': 2, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-intel t5_race_modal_recovery (19.75s, steps=13, detail=got='RECOVERED-OK:7492')
+  -> pass regular litellm/qwen4-35b-a3b-intel t5_race_modal_recovery (35.99s, steps=9, detail=got='RECOVERED-OK:7492')
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'wayagent', 'task_id': 't6_dynamic_audit_filter', 'rep': 2, 'mode': 'paired'}
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'regular', 'task_id': 't6_dynamic_audit_filter', 'rep': 2, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-intel t6_dynamic_audit_filter (37.82s, steps=17, detail=got={'approved_count': 3, 'approved_total': 900, 'audit_code': 'AUD-8841', 'signed_off': True})
+  -> pass regular litellm/qwen4-35b-a3b-intel t6_dynamic_audit_filter (51.62s, steps=10, detail=got={'approved_count': 3, 'approved_total': 900, 'audit_code': 'AUD-8841', 'signed_off': True})
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'regular', 'task_id': 't7_validation_error_recovery', 'rep': 2, 'mode': 'paired'}
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'wayagent', 'task_id': 't7_validation_error_recovery', 'rep': 2, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-intel t7_validation_error_recovery (47.92s, steps=13, detail=got={'service': 'api-prod', 'port': 8443, 'region': 'us-east', 'tls': True})
+  -> pass regular litellm/qwen4-35b-a3b-intel t7_validation_error_recovery (48.8s, steps=12, detail=got={'service': 'api-prod', 'port': 8443, 'region': 'us-east', 'tls': True})
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'wayagent', 'task_id': 't8_nested_workflow_chain', 'rep': 2, 'mode': 'paired'}
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'regular', 'task_id': 't8_nested_workflow_chain', 'rep': 2, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-intel t8_nested_workflow_chain (25.25s, steps=15, detail=got='CHAIN-77X:1294:SLA_OK')
+  -> pass regular litellm/qwen4-35b-a3b-intel t8_nested_workflow_chain (52.75s, steps=13, detail=got='CHAIN-77X:1294:SLA_OK')
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'regular', 'task_id': 't9_keyboard', 'rep': 2, 'mode': 'paired'}
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'wayagent', 'task_id': 't9_keyboard', 'rep': 2, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-intel t9_keyboard (11.0s, steps=6, detail=got='keyboard:complete')
+  -> pass regular litellm/qwen4-35b-a3b-intel t9_keyboard (13.02s, steps=6, detail=got='keyboard:complete')
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'wayagent', 'task_id': 't10_unicode', 'rep': 2, 'mode': 'paired'}
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'regular', 'task_id': 't10_unicode', 'rep': 2, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-intel t10_unicode (12.54s, steps=9, detail=got='unicode:complete')
+  -> pass regular litellm/qwen4-35b-a3b-intel t10_unicode (15.16s, steps=5, detail=got='unicode:complete')
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'regular', 'task_id': 't11_options', 'rep': 2, 'mode': 'paired'}
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'wayagent', 'task_id': 't11_options', 'rep': 2, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-intel t11_options (20.93s, steps=15, detail=got='options:complete')
+  -> pass regular litellm/qwen4-35b-a3b-intel t11_options (21.53s, steps=10, detail=got='options:complete')
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'wayagent', 'task_id': 't12_address', 'rep': 2, 'mode': 'paired'}
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'regular', 'task_id': 't12_address', 'rep': 2, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-intel t12_address (52.99s, steps=11, detail=got='address:complete')
+  -> pass regular litellm/qwen4-35b-a3b-intel t12_address (76.61s, steps=10, detail=got='address:complete')
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'regular', 'task_id': 't13_review', 'rep': 2, 'mode': 'paired'}
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'wayagent', 'task_id': 't13_review', 'rep': 2, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-intel t13_review (90.01s, steps=21, detail=got='review:complete')
+  -> timeout regular litellm/qwen4-35b-a3b-intel t13_review (90.03s, steps=9, detail=TIMEOUT (90s); output file not created)
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'wayagent', 'task_id': 't14_filter', 'rep': 2, 'mode': 'paired'}
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'regular', 'task_id': 't14_filter', 'rep': 2, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-intel t14_filter (18.7s, steps=8, detail=got='filter:complete')
+  -> pass regular litellm/qwen4-35b-a3b-intel t14_filter (31.21s, steps=6, detail=got='filter:complete')
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'regular', 'task_id': 't15_balance', 'rep': 2, 'mode': 'paired'}
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'wayagent', 'task_id': 't15_balance', 'rep': 2, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-intel t15_balance (14.29s, steps=10, detail=got='balance:complete')
+  -> pass regular litellm/qwen4-35b-a3b-intel t15_balance (15.64s, steps=5, detail=got='balance:complete')
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'wayagent', 'task_id': 't16_route', 'rep': 2, 'mode': 'paired'}
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'regular', 'task_id': 't16_route', 'rep': 2, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-intel t16_route (15.88s, steps=9, detail=got='route:complete')
+  -> pass regular litellm/qwen4-35b-a3b-intel t16_route (15.0s, steps=5, detail=got='route:complete')
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'regular', 'task_id': 't17_revision', 'rep': 2, 'mode': 'paired'}
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'wayagent', 'task_id': 't17_revision', 'rep': 2, 'mode': 'paired'}
+  -> pass regular litellm/qwen4-35b-a3b-intel t17_revision (34.2s, steps=6, detail=got='revision:complete')
+  -> pass wayagent litellm/qwen4-35b-a3b-intel t17_revision (62.63s, steps=12, detail=got='revision:complete')
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'wayagent', 'task_id': 't18_interrupt', 'rep': 2, 'mode': 'paired'}
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'regular', 'task_id': 't18_interrupt', 'rep': 2, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-intel t18_interrupt (17.57s, steps=9, detail=got='interrupt:complete')
+  -> pass regular litellm/qwen4-35b-a3b-intel t18_interrupt (18.51s, steps=9, detail=got='interrupt:complete')
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'regular', 'task_id': 't19_sequence', 'rep': 2, 'mode': 'paired'}
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'wayagent', 'task_id': 't19_sequence', 'rep': 2, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-intel t19_sequence (13.45s, steps=8, detail=got='sequence:complete')
+  -> pass regular litellm/qwen4-35b-a3b-intel t19_sequence (14.06s, steps=6, detail=got='sequence:complete')
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'wayagent', 'task_id': 't20_position', 'rep': 2, 'mode': 'paired'}
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'regular', 'task_id': 't20_position', 'rep': 2, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-intel t20_position (19.45s, steps=7, detail=got='position:complete')
+  -> pass regular litellm/qwen4-35b-a3b-intel t20_position (17.17s, steps=5, detail=got='position:complete')
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'regular', 'task_id': 't21_drag', 'rep': 2, 'mode': 'paired'}
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'wayagent', 'task_id': 't21_drag', 'rep': 2, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-intel t21_drag (17.38s, steps=6, detail=got='drag:complete')
+  -> pass regular litellm/qwen4-35b-a3b-intel t21_drag (17.35s, steps=8, detail=got='drag:complete')
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'wayagent', 'task_id': 't22_windows', 'rep': 2, 'mode': 'paired'}
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'regular', 'task_id': 't22_windows', 'rep': 2, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-intel t22_windows (8.63s, steps=8, detail=got='windows:complete')
+  -> timeout regular litellm/qwen4-35b-a3b-intel t22_windows (90.01s, steps=13, detail=TIMEOUT (90s); output file not created)
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'regular', 'task_id': 't23_delay', 'rep': 2, 'mode': 'paired'}
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'wayagent', 'task_id': 't23_delay', 'rep': 2, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-intel t23_delay (39.13s, steps=11, detail=got='delay:complete')
+  -> pass regular litellm/qwen4-35b-a3b-intel t23_delay (29.91s, steps=10, detail=got='delay:complete')
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'wayagent', 'task_id': 't24_approval', 'rep': 2, 'mode': 'paired'}
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'regular', 'task_id': 't24_approval', 'rep': 2, 'mode': 'paired'}
+  -> timeout wayagent litellm/qwen4-35b-a3b-intel t24_approval (90.02s, steps=17, detail=TIMEOUT (90s); output file not created)
+  -> timeout regular litellm/qwen4-35b-a3b-intel t24_approval (90.02s, steps=12, detail=TIMEOUT (90s); output file not created)
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'regular', 'task_id': 't25_rectangle', 'rep': 2, 'mode': 'paired'}
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'wayagent', 'task_id': 't25_rectangle', 'rep': 2, 'mode': 'paired'}
+  -> timeout wayagent litellm/qwen4-35b-a3b-intel t25_rectangle (90.03s, steps=14, detail=TIMEOUT (90s); missing or invalid artifact)
+  -> timeout regular litellm/qwen4-35b-a3b-intel t25_rectangle (90.03s, steps=11, detail=TIMEOUT (90s); missing or invalid artifact)
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'wayagent', 'task_id': 't26_export', 'rep': 2, 'mode': 'paired'}
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'regular', 'task_id': 't26_export', 'rep': 2, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-intel t26_export (90.02s, steps=11, detail=verified)
+  -> timeout regular litellm/qwen4-35b-a3b-intel t26_export (90.01s, steps=14, detail=TIMEOUT (90s); missing or invalid artifact)
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'regular', 'task_id': 't27_document', 'rep': 2, 'mode': 'paired'}
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'wayagent', 'task_id': 't27_document', 'rep': 2, 'mode': 'paired'}
+  -> pass regular litellm/qwen4-35b-a3b-intel t27_document (30.16s, steps=8, detail=got='Project Atlas')
+  -> pass wayagent litellm/qwen4-35b-a3b-intel t27_document (89.52s, steps=16, detail=got='Project Atlas')
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'wayagent', 'task_id': 't28_sheet', 'rep': 2, 'mode': 'paired'}
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'regular', 'task_id': 't28_sheet', 'rep': 2, 'mode': 'paired'}
+  -> pass regular litellm/qwen4-35b-a3b-intel t28_sheet (33.85s, steps=9, detail=verified)
+  -> pass wayagent litellm/qwen4-35b-a3b-intel t28_sheet (84.95s, steps=18, detail=verified)
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'regular', 'task_id': 't29_reconcile', 'rep': 2, 'mode': 'paired'}
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'wayagent', 'task_id': 't29_reconcile', 'rep': 2, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-intel t29_reconcile (35.17s, steps=13, detail=got='reconcile:complete')
+  -> pass regular litellm/qwen4-35b-a3b-intel t29_reconcile (32.73s, steps=9, detail=got='reconcile:complete')
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'wayagent', 'task_id': 't30_migration', 'rep': 2, 'mode': 'paired'}
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'regular', 'task_id': 't30_migration', 'rep': 2, 'mode': 'paired'}
+  -> pass regular litellm/qwen4-35b-a3b-intel t30_migration (45.91s, steps=12, detail=got='migration:complete')
+  -> pass wayagent litellm/qwen4-35b-a3b-intel t30_migration (57.8s, steps=19, detail=got='migration:complete')
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'regular', 'task_id': 't31_transfer', 'rep': 2, 'mode': 'paired'}
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'wayagent', 'task_id': 't31_transfer', 'rep': 2, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-intel t31_transfer (101.83s, steps=13, detail=got='transfer:complete')
+  -> pass regular litellm/qwen4-35b-a3b-intel t31_transfer (95.96s, steps=13, detail=got='transfer:complete')
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'wayagent', 'task_id': 't32_resume', 'rep': 2, 'mode': 'paired'}
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'regular', 'task_id': 't32_resume', 'rep': 2, 'mode': 'paired'}
+  -> pass regular litellm/qwen4-35b-a3b-intel t32_resume (42.7s, steps=8, detail=got='resume:complete')
+  -> pass wayagent litellm/qwen4-35b-a3b-intel t32_resume (57.36s, steps=16, detail=got='resume:complete')
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'wayagent', 'task_id': 't1_semantic_click', 'rep': 3, 'mode': 'paired'}
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'regular', 'task_id': 't1_semantic_click', 'rep': 3, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-intel t1_semantic_click (13.51s, steps=7, detail=got='initial-content')
+  -> timeout regular litellm/qwen4-35b-a3b-intel t1_semantic_click (90.02s, steps=13, detail=TIMEOUT (90s); output file not created)
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'regular', 'task_id': 't2_edit_and_save', 'rep': 3, 'mode': 'paired'}
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'wayagent', 'task_id': 't2_edit_and_save', 'rep': 3, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-intel t2_edit_and_save (22.21s, steps=8, detail=got='WayAgent-Bench-42')
+  -> pass regular litellm/qwen4-35b-a3b-intel t2_edit_and_save (29.74s, steps=9, detail=got='WayAgent-Bench-42')
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'wayagent', 'task_id': 't3_multi_step_form', 'rep': 3, 'mode': 'paired'}
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'regular', 'task_id': 't3_multi_step_form', 'rep': 3, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-intel t3_multi_step_form (28.52s, steps=11, detail=got={'strict': True, 'priority': 'High', 'token': 'ALPHA-99'})
+  -> pass regular litellm/qwen4-35b-a3b-intel t3_multi_step_form (41.31s, steps=11, detail=got={'strict': True, 'priority': 'High', 'token': 'ALPHA-99'})
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'regular', 'task_id': 't4_canvas_som_grid', 'rep': 3, 'mode': 'paired'}
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'wayagent', 'task_id': 't4_canvas_som_grid', 'rep': 3, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-intel t4_canvas_som_grid (13.77s, steps=7, detail=got='HIT:GREEN')
+  -> pass regular litellm/qwen4-35b-a3b-intel t4_canvas_som_grid (10.4s, steps=5, detail=got='HIT:GREEN')
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'wayagent', 'task_id': 't5_race_modal_recovery', 'rep': 3, 'mode': 'paired'}
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'regular', 'task_id': 't5_race_modal_recovery', 'rep': 3, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-intel t5_race_modal_recovery (19.56s, steps=12, detail=got='RECOVERED-OK:7492')
+  -> pass regular litellm/qwen4-35b-a3b-intel t5_race_modal_recovery (38.09s, steps=11, detail=got='RECOVERED-OK:7492')
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'regular', 'task_id': 't6_dynamic_audit_filter', 'rep': 3, 'mode': 'paired'}
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'wayagent', 'task_id': 't6_dynamic_audit_filter', 'rep': 3, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-intel t6_dynamic_audit_filter (24.36s, steps=14, detail=got={'approved_count': 3, 'approved_total': 900, 'audit_code': 'AUD-8841', 'signed_off': True})
+  -> pass regular litellm/qwen4-35b-a3b-intel t6_dynamic_audit_filter (36.24s, steps=10, detail=got={'approved_count': 3, 'approved_total': 900, 'audit_code': 'AUD-8841', 'signed_off': True})
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'wayagent', 'task_id': 't7_validation_error_recovery', 'rep': 3, 'mode': 'paired'}
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'regular', 'task_id': 't7_validation_error_recovery', 'rep': 3, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-intel t7_validation_error_recovery (40.35s, steps=16, detail=got={'service': 'api-prod', 'port': 8443, 'region': 'us-east', 'tls': True})
+  -> timeout regular litellm/qwen4-35b-a3b-intel t7_validation_error_recovery (90.02s, steps=9, detail=TIMEOUT (90s); output file not created)
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'regular', 'task_id': 't8_nested_workflow_chain', 'rep': 3, 'mode': 'paired'}
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'wayagent', 'task_id': 't8_nested_workflow_chain', 'rep': 3, 'mode': 'paired'}
+  -> pass regular litellm/qwen4-35b-a3b-intel t8_nested_workflow_chain (51.12s, steps=13, detail=got='CHAIN-77X:1294:SLA_OK')
+  -> fail wayagent litellm/qwen4-35b-a3b-intel t8_nested_workflow_chain (83.49s, steps=22, detail=got='CHAIN-77X":1294:SLA_OK')
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'wayagent', 'task_id': 't9_keyboard', 'rep': 3, 'mode': 'paired'}
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'regular', 'task_id': 't9_keyboard', 'rep': 3, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-intel t9_keyboard (12.15s, steps=6, detail=got='keyboard:complete')
+  -> pass regular litellm/qwen4-35b-a3b-intel t9_keyboard (16.46s, steps=4, detail=got='keyboard:complete')
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'regular', 'task_id': 't10_unicode', 'rep': 3, 'mode': 'paired'}
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'wayagent', 'task_id': 't10_unicode', 'rep': 3, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-intel t10_unicode (16.33s, steps=8, detail=got='unicode:complete')
+  -> pass regular litellm/qwen4-35b-a3b-intel t10_unicode (12.98s, steps=6, detail=got='unicode:complete')
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'wayagent', 'task_id': 't11_options', 'rep': 3, 'mode': 'paired'}
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'regular', 'task_id': 't11_options', 'rep': 3, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-intel t11_options (23.19s, steps=11, detail=got='options:complete')
+  -> pass regular litellm/qwen4-35b-a3b-intel t11_options (22.44s, steps=9, detail=got='options:complete')
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'regular', 'task_id': 't12_address', 'rep': 3, 'mode': 'paired'}
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'wayagent', 'task_id': 't12_address', 'rep': 3, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-intel t12_address (16.12s, steps=7, detail=got='address:complete')
+  -> pass regular litellm/qwen4-35b-a3b-intel t12_address (39.02s, steps=7, detail=got='address:complete')
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'wayagent', 'task_id': 't13_review', 'rep': 3, 'mode': 'paired'}
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'regular', 'task_id': 't13_review', 'rep': 3, 'mode': 'paired'}
+  -> timeout wayagent litellm/qwen4-35b-a3b-intel t13_review (90.02s, steps=22, detail=TIMEOUT (90s); output file not created)
+  -> timeout regular litellm/qwen4-35b-a3b-intel t13_review (90.02s, steps=12, detail=TIMEOUT (90s); output file not created)
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'regular', 'task_id': 't14_filter', 'rep': 3, 'mode': 'paired'}
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'wayagent', 'task_id': 't14_filter', 'rep': 3, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-intel t14_filter (13.23s, steps=7, detail=got='filter:complete')
+  -> pass regular litellm/qwen4-35b-a3b-intel t14_filter (15.31s, steps=5, detail=got='filter:complete')
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'wayagent', 'task_id': 't15_balance', 'rep': 3, 'mode': 'paired'}
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'regular', 'task_id': 't15_balance', 'rep': 3, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-intel t15_balance (12.03s, steps=6, detail=got='balance:complete')
+  -> pass regular litellm/qwen4-35b-a3b-intel t15_balance (14.42s, steps=5, detail=got='balance:complete')
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'regular', 'task_id': 't16_route', 'rep': 3, 'mode': 'paired'}
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'wayagent', 'task_id': 't16_route', 'rep': 3, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-intel t16_route (9.98s, steps=6, detail=got='route:complete')
+  -> pass regular litellm/qwen4-35b-a3b-intel t16_route (10.03s, steps=6, detail=got='route:complete')
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'wayagent', 'task_id': 't17_revision', 'rep': 3, 'mode': 'paired'}
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'regular', 'task_id': 't17_revision', 'rep': 3, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-intel t17_revision (16.68s, steps=10, detail=got='revision:complete')
+  -> pass regular litellm/qwen4-35b-a3b-intel t17_revision (24.76s, steps=6, detail=got='revision:complete')
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'regular', 'task_id': 't18_interrupt', 'rep': 3, 'mode': 'paired'}
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'wayagent', 'task_id': 't18_interrupt', 'rep': 3, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-intel t18_interrupt (15.04s, steps=9, detail=got='interrupt:complete')
+  -> pass regular litellm/qwen4-35b-a3b-intel t18_interrupt (18.39s, steps=7, detail=got='interrupt:complete')
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'wayagent', 'task_id': 't19_sequence', 'rep': 3, 'mode': 'paired'}
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'regular', 'task_id': 't19_sequence', 'rep': 3, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-intel t19_sequence (19.46s, steps=9, detail=got='sequence:complete')
+  -> pass regular litellm/qwen4-35b-a3b-intel t19_sequence (13.08s, steps=5, detail=got='sequence:complete')
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'regular', 'task_id': 't20_position', 'rep': 3, 'mode': 'paired'}
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'wayagent', 'task_id': 't20_position', 'rep': 3, 'mode': 'paired'}
+  -> pass regular litellm/qwen4-35b-a3b-intel t20_position (19.28s, steps=7, detail=got='position:complete')
+  -> pass wayagent litellm/qwen4-35b-a3b-intel t20_position (70.21s, steps=8, detail=got='position:complete')
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'wayagent', 'task_id': 't21_drag', 'rep': 3, 'mode': 'paired'}
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'regular', 'task_id': 't21_drag', 'rep': 3, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-intel t21_drag (15.79s, steps=7, detail=got='drag:complete')
+  -> pass regular litellm/qwen4-35b-a3b-intel t21_drag (15.06s, steps=6, detail=got='drag:complete')
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'regular', 'task_id': 't22_windows', 'rep': 3, 'mode': 'paired'}
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'wayagent', 'task_id': 't22_windows', 'rep': 3, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-intel t22_windows (19.76s, steps=11, detail=got='windows:complete')
+  -> pass regular litellm/qwen4-35b-a3b-intel t22_windows (52.94s, steps=14, detail=got='windows:complete')
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'wayagent', 'task_id': 't23_delay', 'rep': 3, 'mode': 'paired'}
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'regular', 'task_id': 't23_delay', 'rep': 3, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-intel t23_delay (20.93s, steps=11, detail=got='delay:complete')
+  -> timeout regular litellm/qwen4-35b-a3b-intel t23_delay (90.02s, steps=10, detail=TIMEOUT (90s); output file not created)
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'regular', 'task_id': 't24_approval', 'rep': 3, 'mode': 'paired'}
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'wayagent', 'task_id': 't24_approval', 'rep': 3, 'mode': 'paired'}
+  -> timeout wayagent litellm/qwen4-35b-a3b-intel t24_approval (90.02s, steps=14, detail=TIMEOUT (90s); output file not created)
+  -> timeout regular litellm/qwen4-35b-a3b-intel t24_approval (90.02s, steps=12, detail=TIMEOUT (90s); output file not created)
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'wayagent', 'task_id': 't25_rectangle', 'rep': 3, 'mode': 'paired'}
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'regular', 'task_id': 't25_rectangle', 'rep': 3, 'mode': 'paired'}
+  -> timeout wayagent litellm/qwen4-35b-a3b-intel t25_rectangle (90.03s, steps=15, detail=TIMEOUT (90s); missing or invalid artifact)
+  -> timeout regular litellm/qwen4-35b-a3b-intel t25_rectangle (90.02s, steps=14, detail=TIMEOUT (90s); missing or invalid artifact)
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'regular', 'task_id': 't26_export', 'rep': 3, 'mode': 'paired'}
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'wayagent', 'task_id': 't26_export', 'rep': 3, 'mode': 'paired'}
+  -> timeout wayagent litellm/qwen4-35b-a3b-intel t26_export (90.02s, steps=21, detail=TIMEOUT (90s); missing or invalid artifact)
+  -> timeout regular litellm/qwen4-35b-a3b-intel t26_export (90.02s, steps=12, detail=TIMEOUT (90s); missing or invalid artifact)
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'wayagent', 'task_id': 't27_document', 'rep': 3, 'mode': 'paired'}
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'regular', 'task_id': 't27_document', 'rep': 3, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-intel t27_document (30.25s, steps=12, detail=got='Project Atlas')
+  -> pass regular litellm/qwen4-35b-a3b-intel t27_document (23.35s, steps=7, detail=got='Project Atlas')
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'regular', 'task_id': 't28_sheet', 'rep': 3, 'mode': 'paired'}
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'wayagent', 'task_id': 't28_sheet', 'rep': 3, 'mode': 'paired'}
+  -> pass regular litellm/qwen4-35b-a3b-intel t28_sheet (32.63s, steps=9, detail=verified)
+  -> timeout wayagent litellm/qwen4-35b-a3b-intel t28_sheet (90.02s, steps=11, detail=TIMEOUT (90s); missing or invalid artifact)
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'wayagent', 'task_id': 't29_reconcile', 'rep': 3, 'mode': 'paired'}
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'regular', 'task_id': 't29_reconcile', 'rep': 3, 'mode': 'paired'}
+  -> pass regular litellm/qwen4-35b-a3b-intel t29_reconcile (25.65s, steps=7, detail=got='reconcile:complete')
+  -> pass wayagent litellm/qwen4-35b-a3b-intel t29_reconcile (42.11s, steps=16, detail=got='reconcile:complete')
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'regular', 'task_id': 't30_migration', 'rep': 3, 'mode': 'paired'}
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'wayagent', 'task_id': 't30_migration', 'rep': 3, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-intel t30_migration (92.14s, steps=15, detail=got='migration:complete')
+  -> pass regular litellm/qwen4-35b-a3b-intel t30_migration (83.01s, steps=14, detail=got='migration:complete')
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'wayagent', 'task_id': 't31_transfer', 'rep': 3, 'mode': 'paired'}
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'regular', 'task_id': 't31_transfer', 'rep': 3, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-intel t31_transfer (101.68s, steps=20, detail=got='transfer:complete')
+  -> pass regular litellm/qwen4-35b-a3b-intel t31_transfer (133.9s, steps=16, detail=got='transfer:complete')
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'regular', 'task_id': 't32_resume', 'rep': 3, 'mode': 'paired'}
+{'model': 'litellm/qwen4-35b-a3b-intel', 'backend': 'wayagent', 'task_id': 't32_resume', 'rep': 3, 'mode': 'paired'}
+  -> pass wayagent litellm/qwen4-35b-a3b-intel t32_resume (51.17s, steps=15, detail=got='resume:complete')
+  -> fail regular litellm/qwen4-35b-a3b-intel t32_resume (59.88s, steps=10, detail=output file not created)
+PASS 1 scored 192/192
+FINISHED

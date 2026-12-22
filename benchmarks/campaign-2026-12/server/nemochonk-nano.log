@@ -1,0 +1,81 @@
+Starting 39 jobs (mode=podman, workers=1, version=093323c6688755ac, log=results/nemochonk-nano.jsonl)
+{'model': 'litellm/nemochonk-nano', 'backend': 'wayagent', 'task_id': 't11_options', 'rep': 2, 'mode': 'semantic'}
+  -> pass wayagent litellm/nemochonk-nano t11_options (90.02s, steps=10, detail=got='options:complete')
+{'model': 'litellm/nemochonk-nano', 'backend': 'wayagent', 'task_id': 't12_address', 'rep': 2, 'mode': 'semantic'}
+  -> pass wayagent litellm/nemochonk-nano t12_address (57.39s, steps=9, detail=got='address:complete')
+{'model': 'litellm/nemochonk-nano', 'backend': 'wayagent', 'task_id': 't13_review', 'rep': 2, 'mode': 'semantic'}
+  -> timeout wayagent litellm/nemochonk-nano t13_review (90.02s, steps=9, detail=TIMEOUT (90s); output file not created)
+{'model': 'litellm/nemochonk-nano', 'backend': 'wayagent', 'task_id': 't14_filter', 'rep': 2, 'mode': 'semantic'}
+  -> pass wayagent litellm/nemochonk-nano t14_filter (31.67s, steps=6, detail=got='filter:complete')
+{'model': 'litellm/nemochonk-nano', 'backend': 'wayagent', 'task_id': 't15_balance', 'rep': 2, 'mode': 'semantic'}
+  -> pass wayagent litellm/nemochonk-nano t15_balance (46.87s, steps=8, detail=got='balance:complete')
+{'model': 'litellm/nemochonk-nano', 'backend': 'wayagent', 'task_id': 't16_route', 'rep': 2, 'mode': 'semantic'}
+  -> pass wayagent litellm/nemochonk-nano t16_route (32.82s, steps=6, detail=got='route:complete')
+{'model': 'litellm/nemochonk-nano', 'backend': 'wayagent', 'task_id': 't17_revision', 'rep': 2, 'mode': 'semantic'}
+  -> pass wayagent litellm/nemochonk-nano t17_revision (44.69s, steps=10, detail=got='revision:complete')
+{'model': 'litellm/nemochonk-nano', 'backend': 'wayagent', 'task_id': 't18_interrupt', 'rep': 2, 'mode': 'semantic'}
+  -> pass wayagent litellm/nemochonk-nano t18_interrupt (54.45s, steps=12, detail=got='interrupt:complete')
+{'model': 'litellm/nemochonk-nano', 'backend': 'wayagent', 'task_id': 't22_windows', 'rep': 2, 'mode': 'semantic'}
+  -> pass wayagent litellm/nemochonk-nano t22_windows (59.26s, steps=9, detail=got='windows:complete')
+{'model': 'litellm/nemochonk-nano', 'backend': 'wayagent', 'task_id': 't23_delay', 'rep': 2, 'mode': 'semantic'}
+  -> pass wayagent litellm/nemochonk-nano t23_delay (38.14s, steps=8, detail=got='delay:complete')
+{'model': 'litellm/nemochonk-nano', 'backend': 'wayagent', 'task_id': 't24_approval', 'rep': 2, 'mode': 'semantic'}
+  -> timeout wayagent litellm/nemochonk-nano t24_approval (90.03s, steps=7, detail=TIMEOUT (90s); output file not created)
+{'model': 'litellm/nemochonk-nano', 'backend': 'wayagent', 'task_id': 't29_reconcile', 'rep': 2, 'mode': 'semantic'}
+  -> pass wayagent litellm/nemochonk-nano t29_reconcile (55.75s, steps=12, detail=got='reconcile:complete')
+{'model': 'litellm/nemochonk-nano', 'backend': 'wayagent', 'task_id': 't30_migration', 'rep': 2, 'mode': 'semantic'}
+  -> pass wayagent litellm/nemochonk-nano t30_migration (104.71s, steps=16, detail=got='migration:complete')
+{'model': 'litellm/nemochonk-nano', 'backend': 'wayagent', 'task_id': 't31_transfer', 'rep': 2, 'mode': 'semantic'}
+  -> timeout wayagent litellm/nemochonk-nano t31_transfer (240.03s, steps=0, detail=TIMEOUT (240s); output file not created)
+{'model': 'litellm/nemochonk-nano', 'backend': 'wayagent', 'task_id': 't32_resume', 'rep': 2, 'mode': 'semantic'}
+  -> timeout wayagent litellm/nemochonk-nano t32_resume (240.11s, steps=0, detail=TIMEOUT (240s); output file not created)
+{'model': 'litellm/nemochonk-nano', 'backend': 'wayagent', 'task_id': 't1_semantic_click', 'rep': 3, 'mode': 'semantic'}
+  -> pass wayagent litellm/nemochonk-nano t1_semantic_click (42.79s, steps=6, detail=got='initial-content')
+{'model': 'litellm/nemochonk-nano', 'backend': 'wayagent', 'task_id': 't2_edit_and_save', 'rep': 3, 'mode': 'semantic'}
+  -> pass wayagent litellm/nemochonk-nano t2_edit_and_save (48.7s, steps=6, detail=got='WayAgent-Bench-42')
+{'model': 'litellm/nemochonk-nano', 'backend': 'wayagent', 'task_id': 't3_multi_step_form', 'rep': 3, 'mode': 'semantic'}
+  -> pass wayagent litellm/nemochonk-nano t3_multi_step_form (42.6s, steps=9, detail=got={'strict': True, 'priority': 'High', 'token': 'ALPHA-99'})
+{'model': 'litellm/nemochonk-nano', 'backend': 'wayagent', 'task_id': 't5_race_modal_recovery', 'rep': 3, 'mode': 'semantic'}
+  -> pass wayagent litellm/nemochonk-nano t5_race_modal_recovery (42.63s, steps=11, detail=got='RECOVERED-OK:7492')
+{'model': 'litellm/nemochonk-nano', 'backend': 'wayagent', 'task_id': 't6_dynamic_audit_filter', 'rep': 3, 'mode': 'semantic'}
+  -> pass wayagent litellm/nemochonk-nano t6_dynamic_audit_filter (71.34s, steps=10, detail=got={'approved_count': 3, 'approved_total': 900, 'audit_code': 'AUD-8841', 'signed_off': True})
+{'model': 'litellm/nemochonk-nano', 'backend': 'wayagent', 'task_id': 't7_validation_error_recovery', 'rep': 3, 'mode': 'semantic'}
+  -> pass wayagent litellm/nemochonk-nano t7_validation_error_recovery (73.75s, steps=12, detail=got={'service': 'api-prod', 'port': 8443, 'region': 'us-east', 'tls': True})
+{'model': 'litellm/nemochonk-nano', 'backend': 'wayagent', 'task_id': 't8_nested_workflow_chain', 'rep': 3, 'mode': 'semantic'}
+  -> timeout wayagent litellm/nemochonk-nano t8_nested_workflow_chain (90.02s, steps=10, detail=TIMEOUT (90s); output file not created)
+{'model': 'litellm/nemochonk-nano', 'backend': 'wayagent', 'task_id': 't9_keyboard', 'rep': 3, 'mode': 'semantic'}
+  -> pass wayagent litellm/nemochonk-nano t9_keyboard (34.2s, steps=7, detail=got='keyboard:complete')
+{'model': 'litellm/nemochonk-nano', 'backend': 'wayagent', 'task_id': 't10_unicode', 'rep': 3, 'mode': 'semantic'}
+  -> pass wayagent litellm/nemochonk-nano t10_unicode (66.62s, steps=9, detail=got='unicode:complete')
+{'model': 'litellm/nemochonk-nano', 'backend': 'wayagent', 'task_id': 't11_options', 'rep': 3, 'mode': 'semantic'}
+  -> pass wayagent litellm/nemochonk-nano t11_options (73.32s, steps=12, detail=got='options:complete')
+{'model': 'litellm/nemochonk-nano', 'backend': 'wayagent', 'task_id': 't12_address', 'rep': 3, 'mode': 'semantic'}
+  -> pass wayagent litellm/nemochonk-nano t12_address (42.47s, steps=8, detail=got='address:complete')
+{'model': 'litellm/nemochonk-nano', 'backend': 'wayagent', 'task_id': 't13_review', 'rep': 3, 'mode': 'semantic'}
+  -> timeout wayagent litellm/nemochonk-nano t13_review (90.03s, steps=10, detail=TIMEOUT (90s); output file not created)
+{'model': 'litellm/nemochonk-nano', 'backend': 'wayagent', 'task_id': 't14_filter', 'rep': 3, 'mode': 'semantic'}
+  -> pass wayagent litellm/nemochonk-nano t14_filter (51.49s, steps=7, detail=got='filter:complete')
+{'model': 'litellm/nemochonk-nano', 'backend': 'wayagent', 'task_id': 't15_balance', 'rep': 3, 'mode': 'semantic'}
+  -> pass wayagent litellm/nemochonk-nano t15_balance (32.33s, steps=6, detail=got='balance:complete')
+{'model': 'litellm/nemochonk-nano', 'backend': 'wayagent', 'task_id': 't16_route', 'rep': 3, 'mode': 'semantic'}
+  -> pass wayagent litellm/nemochonk-nano t16_route (44.26s, steps=9, detail=got='route:complete')
+{'model': 'litellm/nemochonk-nano', 'backend': 'wayagent', 'task_id': 't17_revision', 'rep': 3, 'mode': 'semantic'}
+  -> pass wayagent litellm/nemochonk-nano t17_revision (38.73s, steps=9, detail=got='revision:complete')
+{'model': 'litellm/nemochonk-nano', 'backend': 'wayagent', 'task_id': 't18_interrupt', 'rep': 3, 'mode': 'semantic'}
+  -> pass wayagent litellm/nemochonk-nano t18_interrupt (43.27s, steps=8, detail=got='interrupt:complete')
+{'model': 'litellm/nemochonk-nano', 'backend': 'wayagent', 'task_id': 't22_windows', 'rep': 3, 'mode': 'semantic'}
+  -> pass wayagent litellm/nemochonk-nano t22_windows (34.54s, steps=8, detail=got='windows:complete')
+{'model': 'litellm/nemochonk-nano', 'backend': 'wayagent', 'task_id': 't23_delay', 'rep': 3, 'mode': 'semantic'}
+  -> pass wayagent litellm/nemochonk-nano t23_delay (57.54s, steps=8, detail=got='delay:complete')
+{'model': 'litellm/nemochonk-nano', 'backend': 'wayagent', 'task_id': 't24_approval', 'rep': 3, 'mode': 'semantic'}
+  -> pass wayagent litellm/nemochonk-nano t24_approval (73.27s, steps=13, detail=got='approval:complete')
+{'model': 'litellm/nemochonk-nano', 'backend': 'wayagent', 'task_id': 't29_reconcile', 'rep': 3, 'mode': 'semantic'}
+  -> pass wayagent litellm/nemochonk-nano t29_reconcile (51.66s, steps=12, detail=got='reconcile:complete')
+{'model': 'litellm/nemochonk-nano', 'backend': 'wayagent', 'task_id': 't30_migration', 'rep': 3, 'mode': 'semantic'}
+  -> pass wayagent litellm/nemochonk-nano t30_migration (124.12s, steps=18, detail=got='migration:complete')
+{'model': 'litellm/nemochonk-nano', 'backend': 'wayagent', 'task_id': 't31_transfer', 'rep': 3, 'mode': 'semantic'}
+  -> timeout wayagent litellm/nemochonk-nano t31_transfer (240.02s, steps=24, detail=TIMEOUT (240s); output file not created)
+{'model': 'litellm/nemochonk-nano', 'backend': 'wayagent', 'task_id': 't32_resume', 'rep': 3, 'mode': 'semantic'}
+  -> fail wayagent litellm/nemochonk-nano t32_resume (84.36s, steps=11, detail=output file not created)
+PASS 1 scored 72/72
+FINISHED

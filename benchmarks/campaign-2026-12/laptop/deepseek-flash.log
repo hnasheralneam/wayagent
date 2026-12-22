@@ -1,0 +1,147 @@
+Starting 72 jobs (mode=podman, workers=1, version=093323c6688755ac, log=benchmarks/campaign-2026-12/deepseek-flash.jsonl)
+{'model': 'litellm/deepseek-flash', 'backend': 'wayagent', 'task_id': 't1_semantic_click', 'rep': 1, 'mode': 'semantic'}
+  -> pass wayagent litellm/deepseek-flash t1_semantic_click (11.89s, steps=7, detail=got='initial-content')
+{'model': 'litellm/deepseek-flash', 'backend': 'wayagent', 'task_id': 't2_edit_and_save', 'rep': 1, 'mode': 'semantic'}
+  -> pass wayagent litellm/deepseek-flash t2_edit_and_save (12.26s, steps=7, detail=got='WayAgent-Bench-42')
+{'model': 'litellm/deepseek-flash', 'backend': 'wayagent', 'task_id': 't3_multi_step_form', 'rep': 1, 'mode': 'semantic'}
+  -> pass wayagent litellm/deepseek-flash t3_multi_step_form (29.46s, steps=12, detail=got={'strict': True, 'priority': 'High', 'token': 'ALPHA-99'})
+{'model': 'litellm/deepseek-flash', 'backend': 'wayagent', 'task_id': 't5_race_modal_recovery', 'rep': 1, 'mode': 'semantic'}
+  -> pass wayagent litellm/deepseek-flash t5_race_modal_recovery (17.98s, steps=14, detail=got='RECOVERED-OK:7492')
+{'model': 'litellm/deepseek-flash', 'backend': 'wayagent', 'task_id': 't6_dynamic_audit_filter', 'rep': 1, 'mode': 'semantic'}
+  -> pass wayagent litellm/deepseek-flash t6_dynamic_audit_filter (20.8s, steps=13, detail=got={'approved_count': 3, 'approved_total': 900, 'audit_code': 'AUD-8841', 'signed_off': True})
+{'model': 'litellm/deepseek-flash', 'backend': 'wayagent', 'task_id': 't7_validation_error_recovery', 'rep': 1, 'mode': 'semantic'}
+  -> fail wayagent litellm/deepseek-flash t7_validation_error_recovery (24.68s, steps=17, detail=got={'service': 'service-prod', 'port': 8443, 'region': 'us-east', 'tls': True})
+{'model': 'litellm/deepseek-flash', 'backend': 'wayagent', 'task_id': 't8_nested_workflow_chain', 'rep': 1, 'mode': 'semantic'}
+  -> pass wayagent litellm/deepseek-flash t8_nested_workflow_chain (30.87s, steps=19, detail=got='CHAIN-77X:1294:SLA_OK')
+{'model': 'litellm/deepseek-flash', 'backend': 'wayagent', 'task_id': 't9_keyboard', 'rep': 1, 'mode': 'semantic'}
+  -> pass wayagent litellm/deepseek-flash t9_keyboard (13.85s, steps=8, detail=got='keyboard:complete')
+{'model': 'litellm/deepseek-flash', 'backend': 'wayagent', 'task_id': 't10_unicode', 'rep': 1, 'mode': 'semantic'}
+  -> pass wayagent litellm/deepseek-flash t10_unicode (15.97s, steps=8, detail=got='unicode:complete')
+{'model': 'litellm/deepseek-flash', 'backend': 'wayagent', 'task_id': 't11_options', 'rep': 1, 'mode': 'semantic'}
+  -> pass wayagent litellm/deepseek-flash t11_options (25.06s, steps=14, detail=got='options:complete')
+{'model': 'litellm/deepseek-flash', 'backend': 'wayagent', 'task_id': 't12_address', 'rep': 1, 'mode': 'semantic'}
+  -> pass wayagent litellm/deepseek-flash t12_address (18.07s, steps=11, detail=got='address:complete')
+{'model': 'litellm/deepseek-flash', 'backend': 'wayagent', 'task_id': 't13_review', 'rep': 1, 'mode': 'semantic'}
+  -> pass wayagent litellm/deepseek-flash t13_review (39.85s, steps=21, detail=got='review:complete')
+{'model': 'litellm/deepseek-flash', 'backend': 'wayagent', 'task_id': 't14_filter', 'rep': 1, 'mode': 'semantic'}
+  -> pass wayagent litellm/deepseek-flash t14_filter (15.64s, steps=11, detail=got='filter:complete')
+{'model': 'litellm/deepseek-flash', 'backend': 'wayagent', 'task_id': 't15_balance', 'rep': 1, 'mode': 'semantic'}
+  -> pass wayagent litellm/deepseek-flash t15_balance (13.27s, steps=8, detail=got='balance:complete')
+{'model': 'litellm/deepseek-flash', 'backend': 'wayagent', 'task_id': 't16_route', 'rep': 1, 'mode': 'semantic'}
+  -> pass wayagent litellm/deepseek-flash t16_route (11.42s, steps=8, detail=got='route:complete')
+{'model': 'litellm/deepseek-flash', 'backend': 'wayagent', 'task_id': 't17_revision', 'rep': 1, 'mode': 'semantic'}
+  -> pass wayagent litellm/deepseek-flash t17_revision (12.68s, steps=8, detail=got='revision:complete')
+{'model': 'litellm/deepseek-flash', 'backend': 'wayagent', 'task_id': 't18_interrupt', 'rep': 1, 'mode': 'semantic'}
+  -> pass wayagent litellm/deepseek-flash t18_interrupt (15.94s, steps=10, detail=got='interrupt:complete')
+{'model': 'litellm/deepseek-flash', 'backend': 'wayagent', 'task_id': 't22_windows', 'rep': 1, 'mode': 'semantic'}
+  -> pass wayagent litellm/deepseek-flash t22_windows (12.14s, steps=8, detail=got='windows:complete')
+{'model': 'litellm/deepseek-flash', 'backend': 'wayagent', 'task_id': 't23_delay', 'rep': 1, 'mode': 'semantic'}
+  -> pass wayagent litellm/deepseek-flash t23_delay (14.34s, steps=10, detail=got='delay:complete')
+{'model': 'litellm/deepseek-flash', 'backend': 'wayagent', 'task_id': 't24_approval', 'rep': 1, 'mode': 'semantic'}
+  -> pass wayagent litellm/deepseek-flash t24_approval (34.39s, steps=21, detail=got='approval:complete')
+{'model': 'litellm/deepseek-flash', 'backend': 'wayagent', 'task_id': 't29_reconcile', 'rep': 1, 'mode': 'semantic'}
+  -> pass wayagent litellm/deepseek-flash t29_reconcile (17.86s, steps=14, detail=got='reconcile:complete')
+{'model': 'litellm/deepseek-flash', 'backend': 'wayagent', 'task_id': 't30_migration', 'rep': 1, 'mode': 'semantic'}
+  -> pass wayagent litellm/deepseek-flash t30_migration (46.31s, steps=22, detail=got='migration:complete')
+{'model': 'litellm/deepseek-flash', 'backend': 'wayagent', 'task_id': 't31_transfer', 'rep': 1, 'mode': 'semantic'}
+  -> pass wayagent litellm/deepseek-flash t31_transfer (48.05s, steps=27, detail=got='transfer:complete')
+{'model': 'litellm/deepseek-flash', 'backend': 'wayagent', 'task_id': 't32_resume', 'rep': 1, 'mode': 'semantic'}
+  -> pass wayagent litellm/deepseek-flash t32_resume (39.5s, steps=22, detail=got='resume:complete')
+{'model': 'litellm/deepseek-flash', 'backend': 'wayagent', 'task_id': 't1_semantic_click', 'rep': 2, 'mode': 'semantic'}
+  -> pass wayagent litellm/deepseek-flash t1_semantic_click (17.84s, steps=14, detail=got='initial-content')
+{'model': 'litellm/deepseek-flash', 'backend': 'wayagent', 'task_id': 't2_edit_and_save', 'rep': 2, 'mode': 'semantic'}
+  -> pass wayagent litellm/deepseek-flash t2_edit_and_save (11.41s, steps=7, detail=got='WayAgent-Bench-42')
+{'model': 'litellm/deepseek-flash', 'backend': 'wayagent', 'task_id': 't3_multi_step_form', 'rep': 2, 'mode': 'semantic'}
+  -> pass wayagent litellm/deepseek-flash t3_multi_step_form (15.8s, steps=11, detail=got={'strict': True, 'priority': 'High', 'token': 'ALPHA-99'})
+{'model': 'litellm/deepseek-flash', 'backend': 'wayagent', 'task_id': 't5_race_modal_recovery', 'rep': 2, 'mode': 'semantic'}
+  -> pass wayagent litellm/deepseek-flash t5_race_modal_recovery (20.34s, steps=14, detail=got='RECOVERED-OK:7492')
+{'model': 'litellm/deepseek-flash', 'backend': 'wayagent', 'task_id': 't6_dynamic_audit_filter', 'rep': 2, 'mode': 'semantic'}
+  -> pass wayagent litellm/deepseek-flash t6_dynamic_audit_filter (90.02s, steps=44, detail=got={'approved_count': 3, 'approved_total': 900, 'audit_code': 'AUD-8841', 'signed_off': True})
+{'model': 'litellm/deepseek-flash', 'backend': 'wayagent', 'task_id': 't7_validation_error_recovery', 'rep': 2, 'mode': 'semantic'}
+  -> fail wayagent litellm/deepseek-flash t7_validation_error_recovery (18.68s, steps=14, detail=got={'service': 'web-prod', 'port': 8443, 'region': 'us-east', 'tls': True})
+{'model': 'litellm/deepseek-flash', 'backend': 'wayagent', 'task_id': 't8_nested_workflow_chain', 'rep': 2, 'mode': 'semantic'}
+  -> pass wayagent litellm/deepseek-flash t8_nested_workflow_chain (39.0s, steps=26, detail=got='CHAIN-77X:1294:SLA_OK')
+{'model': 'litellm/deepseek-flash', 'backend': 'wayagent', 'task_id': 't9_keyboard', 'rep': 2, 'mode': 'semantic'}
+  -> pass wayagent litellm/deepseek-flash t9_keyboard (13.88s, steps=7, detail=got='keyboard:complete')
+{'model': 'litellm/deepseek-flash', 'backend': 'wayagent', 'task_id': 't10_unicode', 'rep': 2, 'mode': 'semantic'}
+  -> pass wayagent litellm/deepseek-flash t10_unicode (11.69s, steps=8, detail=got='unicode:complete')
+{'model': 'litellm/deepseek-flash', 'backend': 'wayagent', 'task_id': 't11_options', 'rep': 2, 'mode': 'semantic'}
+  -> pass wayagent litellm/deepseek-flash t11_options (24.16s, steps=17, detail=got='options:complete')
+{'model': 'litellm/deepseek-flash', 'backend': 'wayagent', 'task_id': 't12_address', 'rep': 2, 'mode': 'semantic'}
+  -> pass wayagent litellm/deepseek-flash t12_address (18.69s, steps=11, detail=got='address:complete')
+{'model': 'litellm/deepseek-flash', 'backend': 'wayagent', 'task_id': 't13_review', 'rep': 2, 'mode': 'semantic'}
+  -> pass wayagent litellm/deepseek-flash t13_review (30.92s, steps=20, detail=got='review:complete')
+{'model': 'litellm/deepseek-flash', 'backend': 'wayagent', 'task_id': 't14_filter', 'rep': 2, 'mode': 'semantic'}
+  -> pass wayagent litellm/deepseek-flash t14_filter (16.46s, steps=10, detail=got='filter:complete')
+{'model': 'litellm/deepseek-flash', 'backend': 'wayagent', 'task_id': 't15_balance', 'rep': 2, 'mode': 'semantic'}
+  -> pass wayagent litellm/deepseek-flash t15_balance (12.95s, steps=8, detail=got='balance:complete')
+{'model': 'litellm/deepseek-flash', 'backend': 'wayagent', 'task_id': 't16_route', 'rep': 2, 'mode': 'semantic'}
+  -> pass wayagent litellm/deepseek-flash t16_route (17.92s, steps=8, detail=got='route:complete')
+{'model': 'litellm/deepseek-flash', 'backend': 'wayagent', 'task_id': 't17_revision', 'rep': 2, 'mode': 'semantic'}
+  -> pass wayagent litellm/deepseek-flash t17_revision (12.61s, steps=8, detail=got='revision:complete')
+{'model': 'litellm/deepseek-flash', 'backend': 'wayagent', 'task_id': 't18_interrupt', 'rep': 2, 'mode': 'semantic'}
+  -> pass wayagent litellm/deepseek-flash t18_interrupt (16.67s, steps=11, detail=got='interrupt:complete')
+{'model': 'litellm/deepseek-flash', 'backend': 'wayagent', 'task_id': 't22_windows', 'rep': 2, 'mode': 'semantic'}
+  -> pass wayagent litellm/deepseek-flash t22_windows (19.83s, steps=14, detail=got='windows:complete')
+{'model': 'litellm/deepseek-flash', 'backend': 'wayagent', 'task_id': 't23_delay', 'rep': 2, 'mode': 'semantic'}
+  -> pass wayagent litellm/deepseek-flash t23_delay (15.05s, steps=9, detail=got='delay:complete')
+{'model': 'litellm/deepseek-flash', 'backend': 'wayagent', 'task_id': 't24_approval', 'rep': 2, 'mode': 'semantic'}
+  -> pass wayagent litellm/deepseek-flash t24_approval (38.82s, steps=23, detail=got='approval:complete')
+{'model': 'litellm/deepseek-flash', 'backend': 'wayagent', 'task_id': 't29_reconcile', 'rep': 2, 'mode': 'semantic'}
+  -> pass wayagent litellm/deepseek-flash t29_reconcile (20.47s, steps=14, detail=got='reconcile:complete')
+{'model': 'litellm/deepseek-flash', 'backend': 'wayagent', 'task_id': 't30_migration', 'rep': 2, 'mode': 'semantic'}
+  -> pass wayagent litellm/deepseek-flash t30_migration (26.79s, steps=17, detail=got='migration:complete')
+{'model': 'litellm/deepseek-flash', 'backend': 'wayagent', 'task_id': 't31_transfer', 'rep': 2, 'mode': 'semantic'}
+  -> pass wayagent litellm/deepseek-flash t31_transfer (85.3s, steps=36, detail=got='transfer:complete')
+{'model': 'litellm/deepseek-flash', 'backend': 'wayagent', 'task_id': 't32_resume', 'rep': 2, 'mode': 'semantic'}
+  -> fail wayagent litellm/deepseek-flash t32_resume (22.3s, steps=13, detail=output file not created)
+{'model': 'litellm/deepseek-flash', 'backend': 'wayagent', 'task_id': 't1_semantic_click', 'rep': 3, 'mode': 'semantic'}
+  -> pass wayagent litellm/deepseek-flash t1_semantic_click (11.81s, steps=8, detail=got='initial-content')
+{'model': 'litellm/deepseek-flash', 'backend': 'wayagent', 'task_id': 't2_edit_and_save', 'rep': 3, 'mode': 'semantic'}
+  -> pass wayagent litellm/deepseek-flash t2_edit_and_save (14.39s, steps=9, detail=got='WayAgent-Bench-42')
+{'model': 'litellm/deepseek-flash', 'backend': 'wayagent', 'task_id': 't3_multi_step_form', 'rep': 3, 'mode': 'semantic'}
+  -> pass wayagent litellm/deepseek-flash t3_multi_step_form (14.03s, steps=9, detail=got={'strict': True, 'priority': 'High', 'token': 'ALPHA-99'})
+{'model': 'litellm/deepseek-flash', 'backend': 'wayagent', 'task_id': 't5_race_modal_recovery', 'rep': 3, 'mode': 'semantic'}
+  -> pass wayagent litellm/deepseek-flash t5_race_modal_recovery (17.61s, steps=14, detail=got='RECOVERED-OK:7492')
+{'model': 'litellm/deepseek-flash', 'backend': 'wayagent', 'task_id': 't6_dynamic_audit_filter', 'rep': 3, 'mode': 'semantic'}
+  -> timeout wayagent litellm/deepseek-flash t6_dynamic_audit_filter (90.02s, steps=30, detail=TIMEOUT (90s); output file not created)
+{'model': 'litellm/deepseek-flash', 'backend': 'wayagent', 'task_id': 't7_validation_error_recovery', 'rep': 3, 'mode': 'semantic'}
+  -> fail wayagent litellm/deepseek-flash t7_validation_error_recovery (22.86s, steps=16, detail=got={'service': 'web-prod', 'port': 8443, 'region': 'us-east', 'tls': True})
+{'model': 'litellm/deepseek-flash', 'backend': 'wayagent', 'task_id': 't8_nested_workflow_chain', 'rep': 3, 'mode': 'semantic'}
+  -> pass wayagent litellm/deepseek-flash t8_nested_workflow_chain (36.06s, steps=25, detail=got='CHAIN-77X:1294:SLA_OK')
+{'model': 'litellm/deepseek-flash', 'backend': 'wayagent', 'task_id': 't9_keyboard', 'rep': 3, 'mode': 'semantic'}
+  -> pass wayagent litellm/deepseek-flash t9_keyboard (10.69s, steps=6, detail=got='keyboard:complete')
+{'model': 'litellm/deepseek-flash', 'backend': 'wayagent', 'task_id': 't10_unicode', 'rep': 3, 'mode': 'semantic'}
+  -> pass wayagent litellm/deepseek-flash t10_unicode (12.02s, steps=8, detail=got='unicode:complete')
+{'model': 'litellm/deepseek-flash', 'backend': 'wayagent', 'task_id': 't11_options', 'rep': 3, 'mode': 'semantic'}
+  -> pass wayagent litellm/deepseek-flash t11_options (22.4s, steps=14, detail=got='options:complete')
+{'model': 'litellm/deepseek-flash', 'backend': 'wayagent', 'task_id': 't12_address', 'rep': 3, 'mode': 'semantic'}
+  -> pass wayagent litellm/deepseek-flash t12_address (18.2s, steps=11, detail=got='address:complete')
+{'model': 'litellm/deepseek-flash', 'backend': 'wayagent', 'task_id': 't13_review', 'rep': 3, 'mode': 'semantic'}
+  -> pass wayagent litellm/deepseek-flash t13_review (35.51s, steps=20, detail=got='review:complete')
+{'model': 'litellm/deepseek-flash', 'backend': 'wayagent', 'task_id': 't14_filter', 'rep': 3, 'mode': 'semantic'}
+  -> pass wayagent litellm/deepseek-flash t14_filter (19.21s, steps=10, detail=got='filter:complete')
+{'model': 'litellm/deepseek-flash', 'backend': 'wayagent', 'task_id': 't15_balance', 'rep': 3, 'mode': 'semantic'}
+  -> pass wayagent litellm/deepseek-flash t15_balance (14.61s, steps=7, detail=got='balance:complete')
+{'model': 'litellm/deepseek-flash', 'backend': 'wayagent', 'task_id': 't16_route', 'rep': 3, 'mode': 'semantic'}
+  -> pass wayagent litellm/deepseek-flash t16_route (25.1s, steps=9, detail=got='route:complete')
+{'model': 'litellm/deepseek-flash', 'backend': 'wayagent', 'task_id': 't17_revision', 'rep': 3, 'mode': 'semantic'}
+  -> pass wayagent litellm/deepseek-flash t17_revision (23.37s, steps=9, detail=got='revision:complete')
+{'model': 'litellm/deepseek-flash', 'backend': 'wayagent', 'task_id': 't18_interrupt', 'rep': 3, 'mode': 'semantic'}
+  -> pass wayagent litellm/deepseek-flash t18_interrupt (18.25s, steps=10, detail=got='interrupt:complete')
+{'model': 'litellm/deepseek-flash', 'backend': 'wayagent', 'task_id': 't22_windows', 'rep': 3, 'mode': 'semantic'}
+  -> pass wayagent litellm/deepseek-flash t22_windows (15.0s, steps=11, detail=got='windows:complete')
+{'model': 'litellm/deepseek-flash', 'backend': 'wayagent', 'task_id': 't23_delay', 'rep': 3, 'mode': 'semantic'}
+  -> pass wayagent litellm/deepseek-flash t23_delay (19.33s, steps=12, detail=got='delay:complete')
+{'model': 'litellm/deepseek-flash', 'backend': 'wayagent', 'task_id': 't24_approval', 'rep': 3, 'mode': 'semantic'}
+  -> pass wayagent litellm/deepseek-flash t24_approval (43.45s, steps=23, detail=got='approval:complete')
+{'model': 'litellm/deepseek-flash', 'backend': 'wayagent', 'task_id': 't29_reconcile', 'rep': 3, 'mode': 'semantic'}
+  -> pass wayagent litellm/deepseek-flash t29_reconcile (18.5s, steps=12, detail=got='reconcile:complete')
+{'model': 'litellm/deepseek-flash', 'backend': 'wayagent', 'task_id': 't30_migration', 'rep': 3, 'mode': 'semantic'}
+  -> pass wayagent litellm/deepseek-flash t30_migration (35.59s, steps=20, detail=got='migration:complete')
+{'model': 'litellm/deepseek-flash', 'backend': 'wayagent', 'task_id': 't31_transfer', 'rep': 3, 'mode': 'semantic'}
+  -> pass wayagent litellm/deepseek-flash t31_transfer (130.81s, steps=49, detail=got='transfer:complete')
+{'model': 'litellm/deepseek-flash', 'backend': 'wayagent', 'task_id': 't32_resume', 'rep': 3, 'mode': 'semantic'}
+  -> pass wayagent litellm/deepseek-flash t32_resume (29.12s, steps=17, detail=got='resume:complete')
+PASS 1 scored 72/72
+FINISHED
