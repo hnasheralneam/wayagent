@@ -45,11 +45,11 @@ def podman_exec(container: str, cmd: str, timeout: int = 30) -> subprocess.Compl
     )
 
 
-def grade_task(task: dict, out_file: str, exec_fn=ssh_run) -> tuple[bool, str]:
+def grade_task(task: dict, out_file: str, exec_fn=None) -> tuple[bool, str]:
     if task.get("artifact"):
         from campaign import grade_artifact
         return grade_artifact(task["artifact"], out_file, exec_fn=exec_fn)
-    res = exec_fn(f"cat {out_file} 2>/dev/null || echo __MISSING__")
+    res = (exec_fn or ssh_run)(f"cat {out_file} 2>/dev/null || echo __MISSING__")
     res.check_returncode()
     content = res.stdout.strip()
     if content == "__MISSING__":

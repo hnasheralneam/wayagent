@@ -109,7 +109,8 @@ def validate(kind, data):
     return False
 
 
-def grade_artifact(kind, path, exec_fn=ssh_run):
+def grade_artifact(kind, path, exec_fn=None):
+    exec_fn = exec_fn or ssh_run
     res = exec_fn(f"if test -f {path}; then head -c 8388608 {path} | base64; fi")
     res.check_returncode()
     try:
