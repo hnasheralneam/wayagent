@@ -1,7 +1,22 @@
 # Benchmark container image built on top of the local Debian wayagent image.
 # Includes Xvfb/Openbox/scrot/xdotool for regular baseline A/B tests and
 # GTK4/Python/GUI apps required by benchmarks/campaign.py.
-FROM localhost/wayagent:debian-dev
+#
+# Build from the repository root:
+#   podman build -f Containerfile -t localhost/wayagent:debian-dev .
+#   podman build -f benchmarks/Containerfile -t localhost/wayagent-bench:latest \
+#     --build-context fixture=tests/fixtures/gtk4-fixture benchmarks
+ARG BASE=localhost/wayagent:debian-dev
+
+FROM docker.io/library/rust:1-trixie AS fixture-builder
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends libgtk-4-dev \
+    && rm -rf /var/lib/apt/lists/*
+WORKDIR /src
+COPY --from=fixture Cargo.toml ./
+COPY --from=fixture src ./src
+RUN CARGO_PROFILE_RELEASE_STRIP=symbols cargo build --release
+
+FROM ${BASE}
 
 USER root
 
@@ -36,6 +51,7 @@ RUN mkdir -p /home/sysadmin/wayagent/benchmarks \
     && ln -sf /usr/local/bin/gtk4-fixture /home/sysadmin/wayagent/tests/fixtures/gtk4-fixture/target/debug/gtk4-fixture \
     && chown -R wayagent:wayagent /home/sysadmin
 
+COPY --from=fixture-builder /src/target/release/gtk4-fixture /usr/local/bin/gtk4-fixture
 COPY --chown=wayagent:wayagent advanced.py bench_app.py regular_desktop_mcp.py tasks_ab.json /home/sysadmin/wayagent/benchmarks/
 
 USER wayagent

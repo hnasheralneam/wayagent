@@ -1,5 +1,5 @@
 {
-  "litellm/qwen4-35b-a3b": "paired",
+  "litellm/qwen4-35b-a3b-nvidia": "paired",
   "litellm/nanbeige-3b": "semantic",
   "litellm/deepseek-flash": "semantic",
   "litellm/nemochonk-nano": "semantic"
