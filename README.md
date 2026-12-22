@@ -7,7 +7,7 @@
 - **0% Idle CPU**: On-demand 30 Hz → 0 Hz frame pacer with `PixmanRenderer` offscreen virtual outputs (`1280x720`, non-overlapping `4096px` logical stride). Rendering is CPU-only.
 - **Semantic-First Perception**: Private `dbus-daemon` + `at-spi-bus-launcher` bridged by `wayagent-a11y` into a token-compact accessibility tree with Blake3 structural hashing and per-revision refs (`r1`, `r2`, ...).
 - **Optimistic Concurrency (`state_rev`)**: Monotonic revision locking aborts stale action batches (`ERR_STALE_STATE`) when unexpected modals or popups appear. The revision is rechecked before every accessibility action and every group of synthetic input.
-- **Headless D-Bus Portal**: Claims `org.freedesktop.portal.Desktop` directly on the private session bus to intercept `FileChooser` (`OpenFile`/`SaveFile`) and `OpenURI` cleanly — no host `xdg-desktop-portal` or visual file-picker wrestling required.
+- **Headless D-Bus Portal**: Claims `org.freedesktop.portal.Desktop` directly on the private session bus to intercept `FileChooser` (`OpenFile`/`SaveFile`) and `OpenURI` without a host `xdg-desktop-portal`. Apps that draw their own file dialogs (Mousepad, LibreOffice) show them as ordinary windows.
 - **Credential-Blind Human Takeover**: On-demand `axum` HTTP/WebSocket tile viewer authenticated with a 256-bit one-time bearer token. While active, the privacy curtain detaches the agent seat (`ERR_HUMAN_CONTROL_ACTIVE`), blocks `GetState`/`Snapshot` (`ERR_PRIVACY_CURTAIN`), drops AT-SPI2 events for the locked PID, and wipes the transient clipboard on release.
 - **3-Tier Visual Fallback**: Zero-vision-token semantic tree (Tier 1) → padded dirty-rect PNG/WebP crops over `SCM_RIGHTS` sealed `memfd` (Tier 2) → `tiny-skia` 64 px Set-of-Mark `A1`–`T11` coordinate grid overlay (Tier 3).
 - **Thin 7-Tool MCP Adapter & CLI**: `wayagent-mcp` (`stdio` and Streamable HTTP `/mcp`) and `wayagent ctl` over `$XDG_RUNTIME_DIR/wayagent.sock` (`0600`).
@@ -147,7 +147,7 @@ Paired runs of the same model, task and repetition on `wayagent` and on a vision
 | Remote VM, 86 pairs | **63 (73%)** | 52 (60%) | 36 s vs 58 s |
 | Containers, 96 pairs (newest) | **59 (61%)** | 57 (59%) | 60 s vs 72 s |
 
-In the newest campaign the pass rates are effectively tied. `wayagent` did better on modal recovery (3–0) and nested workflows (2–0), and worse on dropdown options (0–3), the Mousepad document (0–2) and the Calc sheet (0–2). The dropdown failures came from popup and click bugs that are now fixed. The three Calc attempts were invalid, because the benchmark image had no Wayland backend for LibreOffice. **These numbers predate those fixes and have not been re-run.**
+In the newest campaign the pass rates are effectively tied. `wayagent` did better on modal recovery (3–0) and nested workflows (2–0), and worse on dropdown options (0–3), the Mousepad document (0–2) and the Calc sheet (0–2). The dropdown failures came from popup and click bugs that are now fixed, and the document failures most likely from guidance that ignored in-app save dialogs. The three Calc attempts were invalid, because the benchmark image had no Wayland backend for LibreOffice. **These numbers predate those fixes and have not been re-run.**
 
 An earlier exploratory study of 40 short runs across four small models scored 10/20 vs 3/20. See [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for all of the data, the method and its limits.
 

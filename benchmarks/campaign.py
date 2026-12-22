@@ -62,7 +62,7 @@ def tasks():
         for backend, tip in [
             (
                 "wayagent",
-                "Use desktop_state first, latest revision and refs where possible, replace prefilled fields, use grid snapshots for canvases, and wait for portal_request and respond for file dialogs.",
+                "Use desktop_state first, latest revision and refs where possible, replace prefilled fields, use grid snapshots for canvases, and for file dialogs wait for portal_request and respond; if none arrives, use the dialog window from desktop_state.",
             ),
             (
                 "regular",

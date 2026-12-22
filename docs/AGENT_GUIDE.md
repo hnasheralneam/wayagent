@@ -34,6 +34,8 @@ Follow this exact loop for 95% of desktop tasks:
 5. Verify outcome via desktop_state (or return DONE).
 ```
 
+**No portal request in step 4?** If it returns `matched: false`, the app draws its own dialog (Mousepad, LibreOffice): call `desktop_state`, find the new window (often containing a `file_chooser`), set its name field to the absolute path with `replace: true` and click its Save/Open button.
+
 ---
 
 ## 3. Exact `desktop_act` Action Schemas
@@ -95,7 +97,7 @@ wayagent ctl wait '{"condition":{"condition":"portal_request"}}'
 ```
 `desktop_wait` uses the nested envelope as its `condition` argument.
 
-> **Good to know**: `desktop_wait(portal_request)` immediately returns any already-pending portal request even if the app triggered the file dialog *before* you called `desktop_wait`. You will never miss a file dialog due to turn latency.
+> **Good to know**: `desktop_wait(portal_request)` immediately returns any already-pending portal request even if the app triggered the file dialog *before* you called `desktop_wait`. You will not miss a portal request due to turn latency.
 
 `tree_changed` watches the window itself, so there is no need to poll `desktop_state` meanwhile. Pass `since_rev` to also match a change that already happened. `window_opened` matches windows that are still open.
 
@@ -145,5 +147,5 @@ wayagent ctl wait '{"condition":{"condition":"portal_request"}}'
 | Calling `desktop_snapshot(mode="full")` on every turn | Wastes thousands of vision tokens and slows inference 2–5×. | Use `desktop_state` (100–300 text tokens). Only snapshot when semantic nodes are missing. |
 | Calling `desktop_act` with old `expected_rev` after a modal opens | Guaranteed `ERR_STALE_STATE`. | Re-read `desktop_state` whenever windows open/close. |
 | Typing into a pre-filled field without `replace: true` | Appends text to existing value (`initial-contentNewText`). | Pass `"replace": true` in `type_text`. |
-| Trying to click through a visual GTK Save dialog | No GTK Save dialog opens — `wayagent-portal` intercepts it on D-Bus! | Call `desktop_wait(portal_request)` → `desktop_portal_respond`. |
+| Trying to click through a visual GTK Save dialog | Apps that use the file portal open no dialog window; `wayagent-portal` intercepts it on D-Bus. | Call `desktop_wait(portal_request)` → `desktop_portal_respond`. |
 | Driving Inkscape/GIMP GUI to generate a simple SVG/poster | Small/medium models burn 3–7× more tokens and often fail. | Generate the SVG/HTML directly unless the user specifically requires GUI editing. |

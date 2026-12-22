@@ -34,7 +34,9 @@ What we know about the losses:
 
 - **Options**: caused by `wayagent`. Pointer input never reached popups, and `click_ref` on a list item ran an unrelated accessibility action and reported success. Both are fixed.
 - **Sheet**: invalid for `wayagent`. The image lacked `libreoffice-gtk3`, so LibreOffice could not open without X11. The image is fixed. Separately, `desktop_state` used to hang on Calc, which is also fixed.
-- **Document**: not explained by the logs, which do not include transcripts.
+- **Document**: Mousepad draws its own Save dialog instead of using the file portal, while the agent guide and prompt said to wait for a portal request. Both now cover this case. The logs hold no transcripts, so this is the likely cause rather than a proven one.
+
+All three tasks have since been completed by a scripted replay through `wayagent` (options locally, document and sheet in the benchmark image). That shows they are possible, not how often a model will succeed.
 
 All figures predate these fixes and have not been re-run.
 
