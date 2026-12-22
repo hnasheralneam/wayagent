@@ -1,6 +1,7 @@
 /target/
 tests/fixtures/*/target/
-Cargo.lock
+!/Cargo.lock
+tests/fixtures/*/Cargo.lock
 **/*.rs.bk
 .DS_Store
 __pycache__/

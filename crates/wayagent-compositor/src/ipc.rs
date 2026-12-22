@@ -42,6 +42,7 @@ pub struct IpcContext {
     pub a11y: Option<A11yBridge>,
     pub portal: Option<PortalManager>,
     pub takeover: Mutex<Option<ActiveTakeoverHandle>>,
+    pub takeover_config: wayagent_takeover::TakeoverConfig,
 }
 
 /// Shared `desktop_wait` condition matching, used for both the replayed
@@ -788,7 +789,12 @@ async fn dispatch_message(
             }
 
             let (tk_tx, mut tk_rx) = tokio::sync::mpsc::channel(64);
-            let handle = match wayagent_takeover::spawn_takeover_server(&reason, tk_tx).await {
+            let handle = match wayagent_takeover::spawn_takeover_server(
+                &ctx.takeover_config,
+                &reason,
+                tk_tx,
+            )
+            .await {
                 Ok(h) => h,
                 Err(e) => {
                     // Roll back takeover state

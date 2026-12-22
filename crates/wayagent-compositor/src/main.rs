@@ -30,6 +30,18 @@ struct Args {
     /// Skip spawning private dbus-daemon/at-spi if already launched by wayagent-launcher.
     #[arg(long)]
     no_bootstrap: bool,
+
+    /// Address the human takeover viewer listens on (port 0 picks a free port).
+    #[arg(long, default_value = "127.0.0.1:0")]
+    takeover_bind: std::net::SocketAddr,
+
+    /// Base URL to put in takeover links, e.g. http://localhost:8788 for a published port.
+    #[arg(long)]
+    takeover_public_url: Option<url::Url>,
+
+    /// Allow a non-loopback --takeover-bind. Traffic is unencrypted: prefer an SSH tunnel or TLS proxy.
+    #[arg(long)]
+    allow_remote_takeover: bool,
 }
 
 fn main() -> Result<()> {
@@ -41,6 +53,11 @@ fn main() -> Result<()> {
         .init();
 
     let args = Args::parse();
+    let takeover_config = wayagent_takeover::TakeoverConfig::new(
+        args.takeover_bind,
+        args.takeover_public_url.clone(),
+        args.allow_remote_takeover,
+    )?;
 
     // Dedicated tokio worker pool (never run D-Bus / IPC / encoding on calloop)
     let rt = tokio::runtime::Builder::new_multi_thread()
@@ -215,6 +232,7 @@ fn main() -> Result<()> {
         a11y,
         portal,
         takeover: tokio::sync::Mutex::new(None),
+        takeover_config,
     });
     rt.spawn(async move {
         if let Err(e) = run_ipc_server(ipc_ctx).await {

@@ -8,9 +8,9 @@ ENV RUSTFLAGS="-C target-feature=-crt-static" \
     CARGO_PROFILE_RELEASE_STRIP=symbols
 
 WORKDIR /src
-COPY Cargo.toml ./
+COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
-RUN cargo build --release --workspace
+RUN cargo build --release --locked --workspace
 
 FROM docker.io/library/alpine:3.24 AS runtime
 

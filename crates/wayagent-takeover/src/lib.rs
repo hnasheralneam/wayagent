@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-use anyhow::Result;
+use anyhow::{bail, Result};
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Query, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
@@ -76,7 +76,44 @@ pub struct TakeoverServerHandle {
     pub shutdown_tx: oneshot::Sender<()>,
 }
 
+/// Where the takeover viewer listens and how the human reaches it.
+#[derive(Debug, Clone)]
+pub struct TakeoverConfig {
+    pub bind: SocketAddr,
+    /// Base URL to hand out instead of the bind address, e.g. for a published container port.
+    pub public_url: Option<url::Url>,
+}
+
+impl Default for TakeoverConfig {
+    fn default() -> Self {
+        Self {
+            bind: SocketAddr::from(([127, 0, 0, 1], 0)),
+            public_url: None,
+        }
+    }
+}
+
+impl TakeoverConfig {
+    /// The viewer shows a live window and accepts input, so exposing it must be deliberate.
+    pub fn new(bind: SocketAddr, public_url: Option<url::Url>, allow_remote: bool) -> Result<Self> {
+        if !bind.ip().is_loopback() && !allow_remote {
+            bail!("refusing to serve takeovers on non-loopback {bind} without --allow-remote-takeover");
+        }
+        if bind.ip().is_unspecified() && public_url.is_none() {
+            bail!("--takeover-bind {bind} needs --takeover-public-url, or the takeover link would be unusable");
+        }
+        if let Some(url) = &public_url {
+            if !matches!(url.scheme(), "http" | "https") || url.path() != "/" || url.query().is_some() {
+                bail!("--takeover-public-url must be http(s)://host[:port] without a path");
+            }
+        }
+        Ok(Self { bind, public_url })
+    }
+}
+
 struct AppState {
+    /// Origin of the handed-out URL, accepted in addition to loopback origins.
+    origin: String,
     token_bytes: Vec<u8>,
     viewer_token_used: AtomicBool,
     ws_token_used: AtomicBool,
@@ -130,19 +167,25 @@ fn generate_256bit_token() -> String {
     hex
 }
 
-/// Spawn an ephemeral axum HTTP/WS takeover server bound to `127.0.0.1:0`.
+/// Spawn an ephemeral axum HTTP/WS takeover server on the configured address.
 /// The server runs strictly until `shutdown_tx` is triggered or a client sends `Release`.
 pub async fn spawn_takeover_server(
+    config: &TakeoverConfig,
     reason: &str,
     event_tx: mpsc::Sender<TakeoverEvent>,
 ) -> Result<TakeoverServerHandle> {
     let token = generate_256bit_token();
-    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let listener = TcpListener::bind(config.bind).await?;
     let addr = listener.local_addr()?;
+    let mut url = match &config.public_url {
+        Some(url) => url.clone(),
+        None => url::Url::parse(&format!("http://{addr}/"))?,
+    };
 
     let (shutdown_watch_tx, shutdown_watch_rx) = watch::channel(false);
 
     let state = Arc::new(AppState {
+        origin: url.origin().ascii_serialization(),
         token_bytes: token.as_bytes().to_vec(),
         viewer_token_used: AtomicBool::new(false),
         ws_token_used: AtomicBool::new(false),
@@ -168,11 +211,10 @@ pub async fn spawn_takeover_server(
         info!(%addr, "wayagent-takeover server shut down");
     });
 
-    let url = url::Url::parse_with_params(
-        &format!("http://{addr}/"),
-        &[("token", token.as_str()), ("reason", reason)],
-    )?
-    .to_string();
+    url.query_pairs_mut()
+        .append_pair("token", &token)
+        .append_pair("reason", reason);
+    let url = url.to_string();
     let ws_url = url::Url::parse_with_params(
         &format!("ws://{addr}/ws"),
         &[("token", token.as_str())],
@@ -223,7 +265,7 @@ async fn ws_handler(
     Query(params): Query<HashMap<String, String>>,
 ) -> Response {
     if let Some(origin) = headers.get(header::ORIGIN).and_then(|v| v.to_str().ok()) {
-        if !is_loopback_origin(origin) {
+        if !is_loopback_origin(origin) && !origin.eq_ignore_ascii_case(&state.origin) {
             return (StatusCode::FORBIDDEN, "Forbidden Origin").into_response();
         }
     }
@@ -375,10 +417,41 @@ mod tests {
             .unwrap_or(0)
     }
 
+    #[test]
+    fn remote_binds_need_opt_in_and_a_usable_url() {
+        let any: SocketAddr = "0.0.0.0:8788".parse().unwrap();
+        let url = |s: &str| Some(url::Url::parse(s).unwrap());
+        assert!(TakeoverConfig::new("127.0.0.1:8788".parse().unwrap(), None, false).is_ok());
+        assert!(TakeoverConfig::new(any, url("https://desk.example"), false).is_err());
+        assert!(TakeoverConfig::new(any, None, true).is_err());
+        assert!(TakeoverConfig::new(any, url("https://desk.example/path"), true).is_err());
+        assert!(TakeoverConfig::new(any, url("https://desk.example"), true).is_ok());
+    }
+
+    #[tokio::test]
+    async fn public_url_is_handed_out_and_its_origin_accepted() {
+        use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+        let config = TakeoverConfig {
+            public_url: Some(url::Url::parse("https://desk.example").unwrap()),
+            ..Default::default()
+        };
+        let (tx, _rx) = mpsc::channel(16);
+        let handle = spawn_takeover_server(&config, "log in", tx).await.unwrap();
+        assert!(handle.url.starts_with("https://desk.example/?token="), "{}", handle.url);
+
+        let connect = |origin: &str| {
+            let mut req = handle.ws_url.as_str().into_client_request().unwrap();
+            req.headers_mut().insert("origin", origin.parse().unwrap());
+            tokio_tungstenite::connect_async(req)
+        };
+        assert!(connect("https://evil.example").await.is_err());
+        assert!(connect("https://desk.example").await.is_ok());
+    }
+
     #[tokio::test]
     async fn takeover_tokens_are_one_time_and_shutdown_closes_active_ws() {
         let (tx, mut rx) = mpsc::channel(16);
-        let handle = spawn_takeover_server("test", tx).await.unwrap();
+        let handle = spawn_takeover_server(&TakeoverConfig::default(), "test", tx).await.unwrap();
 
         // T7: HTTP viewer token succeeds once, then 401
         let path = format!("/?token={}", handle.token);

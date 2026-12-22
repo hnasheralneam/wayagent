@@ -1,39 +1,23 @@
-# Rootless Debian container for wayagent (glibc) with optional Mesa graphics.
-ARG FEATURES=""
-
+# Rootless Debian container for wayagent (glibc).
 FROM docker.io/library/rust:1-trixie AS builder
-ARG FEATURES
 
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
     pkg-config build-essential libpixman-1-dev libxkbcommon-dev libwayland-dev \
-    && case "$FEATURES" in *drm-gbm*) \
-        DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-            libgbm-dev libdrm-dev libegl-dev ;; \
-    esac \
     && rm -rf /var/lib/apt/lists/*
 
 ENV CARGO_PROFILE_RELEASE_STRIP=symbols
 WORKDIR /src
-COPY Cargo.toml ./
+COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
 
-RUN if [ -n "$FEATURES" ]; then \
-      cargo build --release --workspace --features "$FEATURES"; \
-    else \
-      cargo build --release --workspace; \
-    fi
+RUN cargo build --release --locked --workspace
 
 FROM docker.io/library/debian:trixie-slim AS runtime
-ARG FEATURES
 
 # dbus-x11 provides the session bus dependency without pulling in systemd.
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
     dbus-x11 at-spi2-core libpixman-1-0 libxkbcommon0 xkb-data \
     ca-certificates \
-    && case "$FEATURES" in *drm-gbm*) \
-        DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-            libgbm1 libdrm2 libegl1 libgl1-mesa-dri mesa-vulkan-drivers ;; \
-    esac \
     && rm -rf /var/lib/apt/lists/*
 
 RUN useradd -m -u 1000 -s /bin/bash wayagent
