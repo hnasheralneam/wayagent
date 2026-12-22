@@ -19,15 +19,15 @@ cases = [
 ("Visual","drag",[("drag red to blue","drag")]),
 ("Workflow","windows",[("Enter OPEN","OPEN"),("Copy the reference from the second window","WX42")]),
 ("Workflow","delay",[("Enter FETCH","FETCH"),("Read the delayed reference","D-91")]),
-("Workflow","approval",[("Team: Ops","Ops"),("Approve","yes"),("Enter release tag","v2")]),
+("Workflow","approval",[("Team: Ops","Ops"),("Approve","yes"),("Enter release tag v2","v2")]),
 ("Applications","rectangle",[("In Inkscape draw one rectangle and save as SVG","rect")]),
 ("Applications","export",[("In Inkscape draw a shape and export a nonempty PNG","png")]),
 ("Applications","document",[("In Mousepad type only Project Atlas and save","Project Atlas")]),
 ("Applications","sheet",[("In LibreOffice Calc set A1 to 15, B1 to 27, C1 to =SUM(A1:B1) and save as ODS","ods")]),
 ("Long horizon","reconcile",[("Sum 24+65","89"),("Subtract fees of 9","80"),("Double the net","160"),("Approve","yes")]),
-("Long horizon","migration",[("Source region","east"),("Target region","west"),("Replicas","3"),("Enable TLS","yes"),("Confirm target","west")]),
+("Long horizon","migration",[("Source region: east","east"),("Target region: west","west"),("Replicas: 3","3"),("Enable TLS","yes"),("Confirm target","west")]),
 ("Long horizon","transfer",[("Enter ISSUE","ISSUE"),("Copy the code from Mousepad","REF-604"),("Reverse its digits","406"),("Confirm","yes")]),
-("Long horizon","resume",[("Enter BEGIN","BEGIN"),("Checkpoint","B7"),("Session interrupted. Restore checkpoint","B7"),("Complete","yes")])
+("Long horizon","resume",[("Enter BEGIN","BEGIN"),("Checkpoint: B7","B7"),("Session interrupted. Restore checkpoint","B7"),("Complete","yes")])
 ]
 
 
