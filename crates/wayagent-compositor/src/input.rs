@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use smithay::backend::input::{Axis, AxisSource, ButtonState, KeyState};
 use smithay::desktop::{PopupUngrabStrategy, Window, WindowSurfaceType};
 use smithay::input::keyboard::FilterResult;
@@ -25,9 +27,21 @@ const KEY_BACKSPACE: u32 = 14;
 const KEY_V: u32 = 47;
 const KEY_ENTER: u32 = 28;
 
-/// How long an application may take to fetch pasted text.
+const DRAG_STEP: Duration = Duration::from_millis(25);
+/// The pointer arrives after this many steps and rests for the others before the release.
+const DRAG_MOVES: u32 = 12;
+const DRAG_STEPS: u32 = 18;
+/// How long a drag takes, with a margin for the timer.
+pub const DRAG_TIME: Duration = Duration::from_millis(25 * 18 + 100);
+
+const PIXELS_PER_NOTCH: f64 = 60.0;
+const MAX_NOTCHES: f64 = 200.0;
+/// What a Wayland wheel reports for one notch.
+const WHEEL_NOTCH_VALUE: f64 = 15.0;
+
 /// How much text goes out as key presses in one step.
 pub const MAX_KEYED_CHARS: usize = 16;
+/// How long an application may take to fetch pasted text.
 pub const PASTE_TIMEOUT_MS: u64 = 1000;
 
 pub fn execute_action(
@@ -83,13 +97,12 @@ pub fn execute_action(
             y2,
             button,
         } => {
-            inject_drag(
+            start_drag(
                 state,
-                &window,
-                *x1 as f64,
-                *y1 as f64,
-                *x2 as f64,
-                *y2 as f64,
+                window,
+                window_id.to_string(),
+                (*x1 as f64, *y1 as f64),
+                (*x2 as f64, *y2 as f64),
                 *button,
             );
             Ok(())
@@ -253,79 +266,78 @@ fn inject_click(
     pointer.frame(state);
 }
 
-fn inject_drag(
+/// Press, move and release over a while: applications start a drag-and-drop only after they
+/// have seen the pointer move, and accept the drop only after seeing where it is. A timer
+/// does it, so that the button is released whatever becomes of the batch.
+fn start_drag(
     state: &mut WayAgentState,
-    window: &Window,
-    x1: f64,
-    y1: f64,
-    x2: f64,
-    y2: f64,
+    window: Window,
+    window_id: String,
+    from: (f64, f64),
+    to: (f64, f64),
     button: MouseButton,
 ) {
-    let Some(pointer) = state.seat.get_pointer() else {
-        return;
-    };
-    let time = state.start_time.elapsed().as_millis() as u32;
     let code = match button {
         MouseButton::Left => BTN_LEFT,
         MouseButton::Right => BTN_RIGHT,
         MouseButton::Middle => BTN_MIDDLE,
     };
+    move_pointer(state, &window, from);
+    pointer_button(state, code, ButtonState::Pressed);
 
-    // The surface under the button press keeps receiving motion, as with a real implicit grab.
-    let focus = pointer_focus(window, (x1, y1));
-    let s1 = state.next_serial();
-    pointer.motion(
-        state,
-        focus.clone(),
-        &MotionEvent {
-            location: Point::from((x1, y1)),
-            serial: s1,
-            time,
-        },
-    );
-    pointer.frame(state);
-
-    let s2 = state.next_serial();
-    pointer.button(
-        state,
-        &ButtonEvent {
-            serial: s2,
-            time: time + 2,
-            button: code,
-            state: ButtonState::Pressed,
-        },
-    );
-    pointer.frame(state);
-
-    // Intermediate motion steps for smooth vector drawing in Inkscape
-    for step in 1..=8 {
-        let t = (step as f64) / 8.0;
-        let mx = x1 + (x2 - x1) * t;
-        let my = y1 + (y2 - y1) * t;
-        let sm = state.next_serial();
-        pointer.motion(
-            state,
-            focus.clone(),
-            &MotionEvent {
-                location: Point::from((mx, my)),
-                serial: sm,
-                time: time + 2 + step * 4,
-            },
-        );
-        pointer.frame(state);
+    let mut step = 0;
+    let timer = calloop::timer::Timer::from_duration(DRAG_STEP);
+    let started = state.loop_handle.insert_source(timer, move |_, _, st| {
+        step += 1;
+        // A person who takes over must not find the button held down.
+        let interrupted = st.is_window_privacy_locked(&window_id);
+        if !interrupted && step < DRAG_STEPS {
+            let t = f64::from(step.min(DRAG_MOVES)) / f64::from(DRAG_MOVES);
+            let at = (from.0 + (to.0 - from.0) * t, from.1 + (to.1 - from.1) * t);
+            move_pointer(st, &window, at);
+        } else {
+            pointer_button(st, code, ButtonState::Released);
+        }
+        let _ = st.display_handle.flush_clients();
+        st.arm_frame_pacer();
+        st.schedule_settle_check();
+        if !interrupted && step < DRAG_STEPS {
+            calloop::timer::TimeoutAction::ToDuration(DRAG_STEP)
+        } else {
+            calloop::timer::TimeoutAction::Drop
+        }
+    });
+    if started.is_err() {
+        pointer_button(state, code, ButtonState::Released);
     }
+}
 
-    let s3 = state.next_serial();
-    pointer.button(
-        state,
-        &ButtonEvent {
-            serial: s3,
-            time: time + 40,
-            button: code,
-            state: ButtonState::Released,
-        },
-    );
+/// While a button is held, Smithay keeps sending motion to the surface it was pressed on;
+/// during drag-and-drop the surface under the pointer gets it.
+fn move_pointer(state: &mut WayAgentState, window: &Window, at: (f64, f64)) {
+    let Some(pointer) = state.seat.get_pointer() else {
+        return;
+    };
+    let event = MotionEvent {
+        location: Point::from(at),
+        serial: state.next_serial(),
+        time: state.start_time.elapsed().as_millis() as u32,
+    };
+    pointer.motion(state, pointer_focus(window, at), &event);
+    pointer.frame(state);
+}
+
+fn pointer_button(state: &mut WayAgentState, button: u32, pressed: ButtonState) {
+    let Some(pointer) = state.seat.get_pointer() else {
+        return;
+    };
+    let event = ButtonEvent {
+        serial: state.next_serial(),
+        time: state.start_time.elapsed().as_millis() as u32,
+        button,
+        state: pressed,
+    };
+    pointer.button(state, &event);
     pointer.frame(state);
 }
 
@@ -340,26 +352,31 @@ fn inject_scroll(
     let Some(pointer) = state.seat.get_pointer() else {
         return;
     };
+    move_pointer(state, window, (x, y));
     let time = state.start_time.elapsed().as_millis() as u32;
-    let serial = state.next_serial();
-    pointer.motion(
-        state,
-        pointer_focus(window, (x, y)),
-        &MotionEvent {
-            location: Point::from((x, y)),
-            serial,
-            time,
-        },
-    );
-    let mut frame = AxisFrame::new(time + 1).source(AxisSource::Wheel);
-    if dx.abs() > f64::EPSILON {
-        frame = frame.value(Axis::Horizontal, dx);
+    // One frame per notch, like a real wheel: Firefox ignores a single large step.
+    let (across, down) = (wheel_notches(dx), wheel_notches(dy));
+    for notch in 0..across.abs().max(down.abs()) {
+        let mut frame = AxisFrame::new(time + 1 + notch as u32).source(AxisSource::Wheel);
+        for (axis, notches) in [(Axis::Horizontal, across), (Axis::Vertical, down)] {
+            if notch < notches.abs() {
+                frame = frame
+                    .value(axis, WHEEL_NOTCH_VALUE * f64::from(notches.signum()))
+                    .v120(axis, 120 * notches.signum());
+            }
+        }
+        pointer.axis(state, frame);
+        pointer.frame(state);
     }
-    if dy.abs() > f64::EPSILON {
-        frame = frame.value(Axis::Vertical, dy);
+}
+
+/// Applications scroll by some 60 pixels per notch.
+fn wheel_notches(pixels: f64) -> i32 {
+    if pixels.abs() <= f64::EPSILON {
+        return 0;
     }
-    pointer.axis(state, frame);
-    pointer.frame(state);
+    let notches = (pixels.abs() / PIXELS_PER_NOTCH).round().clamp(1.0, MAX_NOTCHES);
+    (notches * pixels.signum()) as i32
 }
 
 pub fn types_via_clipboard(text: &str) -> bool {
@@ -528,4 +545,17 @@ fn find_evdev_for_keysym(target: xkb::Keysym) -> Option<(u32, bool)> {
         }
         None
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scroll_distances_become_whole_notches() {
+        let cases = [(0.0, 0), (5.0, 1), (-5.0, -1), (120.0, 2), (-600.0, -10), (1e9, 200)];
+        for (pixels, notches) in cases {
+            assert_eq!(wheel_notches(pixels), notches, "{pixels}");
+        }
+    }
 }

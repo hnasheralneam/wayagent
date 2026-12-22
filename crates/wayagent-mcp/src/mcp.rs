@@ -149,7 +149,7 @@ pub fn tool_definitions() -> Value {
                                         "x": { "type": "integer" },
                                         "y": { "type": "integer" },
                                         "dx": { "type": "number" },
-                                        "dy": { "type": "number" }
+                                        "dy": { "type": "number", "description": "Roughly pixels, positive is down; 600 is most of a screen" }
                                     }
                                 },
                                 {

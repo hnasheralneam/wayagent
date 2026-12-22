@@ -1324,6 +1324,11 @@ impl Batch<'_> {
                     self.let_click_land().await?;
                     self.pending.push((key, true));
                 }
+                drag @ Action::Drag { .. } => {
+                    self.pending.push((drag, true));
+                    self.flush().await?;
+                    tokio::time::sleep(crate::input::DRAG_TIME).await;
+                }
                 other => self.pending.push((other, true)),
             }
         }

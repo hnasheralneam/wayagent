@@ -67,6 +67,22 @@ macro_rules! proxy {
     };
 }
 
+/// The atspi crate accepts only unique bus names here. WebKit refers to the process that
+/// draws the page by a well-known one, and the whole list would be lost.
+async fn children_of(proxy: &AccessibleProxy<'_>) -> Vec<ObjectId> {
+    let children: Vec<(String, zbus::zvariant::OwnedObjectPath)> =
+        proxy.inner().call("GetChildren", &()).await.unwrap_or_default();
+    let own_bus = proxy.inner().destination();
+    children
+        .into_iter()
+        .filter(|(_, path)| path.as_str() != "/org/a11y/atspi/null")
+        .map(|(bus, path)| {
+            let bus = if bus.is_empty() { own_bus.to_string() } else { bus };
+            (bus, path.to_string())
+        })
+        .collect()
+}
+
 /// One accessible as fetched, before pruning. `children` indexes into the fetched list.
 struct RawNode {
     id: ObjectId,
@@ -213,15 +229,11 @@ impl A11yBridge {
             .build()
             .await?;
 
-        let children = root.get_children().await.unwrap_or_default();
+        let children = children_of(&root).await;
         let mut target_app: Option<(String, String)> = None;
 
         for child in children {
-            let Some(unique) = child.name() else {
-                continue;
-            };
-            let bus_name = unique.to_string();
-            let obj_path = child.path().to_string();
+            let (bus_name, obj_path) = child;
             if let Ok(bus_name_typed) = zbus::names::BusName::try_from(bus_name.as_str()) {
                 if let Ok(app_pid) = dbus.get_connection_unix_process_id(bus_name_typed).await {
                     if app_pid == pid {
@@ -358,7 +370,7 @@ impl A11yBridge {
             return vec![(app_bus.to_string(), app_path.to_string())];
         };
 
-        let children = proxy.get_children().await.unwrap_or_default();
+        let children = children_of(&proxy).await;
         if children.len() <= 1 || title.is_empty() {
             return vec![(app_bus.to_string(), app_path.to_string())];
         }
@@ -368,8 +380,7 @@ impl A11yBridge {
         let title_lower = title.to_ascii_lowercase();
 
         for ch in &children {
-            let child_bus = ch.name().map(|n| n.as_str()).unwrap_or(app_bus);
-            let child_path = ch.path().as_str();
+            let (child_bus, child_path) = (ch.0.as_str(), ch.1.as_str());
             if let Ok(Ok(cp)) = AccessibleProxy::builder(&self.conn)
                 .destination(child_bus)
                 .and_then(|b| b.path(child_path))
@@ -587,7 +598,7 @@ impl A11yBridge {
                 Some(0) => Vec::new(),
                 // A spreadsheet reports billions of cells; listing them hangs the application.
                 Some(n) if n > MAX_LISTABLE_CHILDREN => Vec::new(),
-                _ => proxy.get_children().await.unwrap_or_default(),
+                _ => children_of(&proxy).await,
             }
         };
         let (actions, (value_len, value), children, own_text) =
@@ -605,10 +616,7 @@ impl A11yBridge {
         let child_ids: Vec<ObjectId> = children
             .iter()
             .take(MAX_CHILDREN)
-            .map(|c| {
-                let bus = c.name().map(|n| n.to_string()).unwrap_or_else(|| id.0.clone());
-                (bus, c.path().to_string())
-            })
+            .cloned()
             .collect();
         let omitted_children = child_count
             .unwrap_or(0)
