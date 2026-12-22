@@ -379,6 +379,40 @@ fn tree_shows_values_and_tooltips_but_not_passwords_or_hidden_controls() {
     assert!(!text.contains("Hidden Button"), "{text}");
 }
 
+/// A tooltip changes nothing that the agent relies on; a menu does.
+#[test]
+fn a_tooltip_does_not_make_the_state_stale() {
+    fn find<'a>(nodes: &'a [A11yNode], name: &str) -> Option<&'a A11yNode> {
+        nodes.iter().find_map(|n| {
+            (n.name == name).then_some(n).or_else(|| find(&n.children, name))
+        })
+    }
+    let d = Daemon::start("tooltip", &["--notebook"]);
+    let rev = d.stable_rev();
+    let trees = match d.call(ClientMessage::GetState { window_id: None, include_bboxes: true }) {
+        ServerResponse::State { trees, .. } => trees,
+        other => panic!("expected state, got {other:?}"),
+    };
+    let button = find(&trees[0].nodes, "Rectangle Tool - Draw (R)").expect("button");
+    let (x, y) = button.bbox.expect("bbox").center();
+    let before = d.snapshot();
+    let hover = vec![Action::Scroll { x, y, dx: 0.0, dy: 1.0 }, Action::WaitMs { ms: 1500 }];
+    assert!(matches!(d.act(rev, hover), ServerResponse::BatchResult { .. }));
+    assert!(before != d.snapshot(), "no tooltip appeared");
+    match d.act(rev, vec![click(5, 5)]) {
+        ServerResponse::BatchResult { .. } => {}
+        other => panic!("a tooltip made the state stale: {other:?}"),
+    }
+
+    let d = Daemon::start("menu-rev", &["--popover"]);
+    let rev = d.stable_rev();
+    d.act(rev, vec![click_ref(&d.find("Menu")), Action::WaitMs { ms: 300 }]);
+    match d.act(rev, vec![click(5, 5)]) {
+        ServerResponse::Error { error } => assert_eq!(error.code, ErrorCode::ErrStaleState),
+        other => panic!("input accepted with an unseen menu open: {other:?}"),
+    }
+}
+
 /// A window opening while the tree is read must not be covered by the returned revision.
 #[test]
 fn state_does_not_vouch_for_a_window_it_does_not_list() {

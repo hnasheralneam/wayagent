@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -235,6 +235,9 @@ pub struct WayAgentState {
 
     pub windows: BTreeMap<String, ManagedWindow>,
     pub popup_ids: HashMap<ObjectId, String>,
+    pub popup_seq: u64,
+    /// Popups that took an input grab, which menus do and tooltips do not.
+    pub grabbing_popups: HashSet<ObjectId>,
     /// Root toplevel and grab of the currently open menu/popover chain.
     pub popup_grab: Option<(WlSurface, PopupGrab<WayAgentState>)>,
     pub next_window_idx: usize,
@@ -327,6 +330,8 @@ impl WayAgentState {
             _default_output: default_output,
             windows: BTreeMap::new(),
             popup_ids: HashMap::new(),
+            popup_seq: 0,
+            grabbing_popups: HashSet::new(),
             popup_grab: None,
             next_window_idx: 0,
             state_rev: 1,

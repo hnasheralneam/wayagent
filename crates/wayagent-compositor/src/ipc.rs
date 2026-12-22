@@ -1195,6 +1195,9 @@ async fn finish_takeover(ctx: &Arc<IpcContext>, session_id: &str, reason: &str) 
 /// GTK4 buttons play a 250 ms press animation before a semantic click takes effect.
 const SEMANTIC_CLICK_DELAY: Duration = Duration::from_millis(300);
 
+/// Calc needed about 100 ms.
+const CLICK_TO_KEY_DELAY: Duration = Duration::from_millis(250);
+
 /// Leaves a portal request time to arrive first.
 const OWN_DIALOG_POLL: Duration = Duration::from_millis(1000);
 
@@ -1253,10 +1256,24 @@ impl Batch<'_> {
                     replace,
                     submit,
                 } => self.type_into_focus(text, replace, submit).await?,
+                key @ Action::PressKey { .. } => {
+                    self.let_click_land().await?;
+                    self.pending.push((key, true));
+                }
                 other => self.pending.push((other, true)),
             }
         }
         self.flush().await
+    }
+
+    /// Applications may move the focus some time after a click. LibreOffice does, and a
+    /// Return sent right behind the click is then lost.
+    async fn let_click_land(&mut self) -> Result<(), WireError> {
+        if matches!(self.pending.last(), Some((Action::ClickPos { .. }, _))) {
+            self.flush().await?;
+            tokio::time::sleep(CLICK_TO_KEY_DELAY).await;
+        }
+        Ok(())
     }
 
     async fn type_into_ref(
@@ -1293,6 +1310,7 @@ impl Batch<'_> {
             button: wayagent_proto::MouseButton::Left,
         };
         self.pending.push((click, false));
+        self.let_click_land().await?;
         if !replace {
             // The click leaves the caret mid-text; append at the end instead.
             self.pending
@@ -1310,6 +1328,7 @@ impl Batch<'_> {
         replace: bool,
         submit: bool,
     ) -> Result<(), WireError> {
+        self.let_click_land().await?;
         let pasted = crate::input::types_via_clipboard(&text);
         let typing = Action::TypeText {
             ref_id: None,
