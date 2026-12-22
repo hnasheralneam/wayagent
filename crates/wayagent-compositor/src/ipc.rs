@@ -648,32 +648,6 @@ async fn dispatch_message(
                     }
                 }
             }
-            if matches!(condition, WaitCondition::PortalRequest) {
-                if let Some(ref portal) = ctx.portal {
-                    tokio::select! {
-                        _ = &mut deadline => {
-                            return (ServerResponse::WaitResult { matched: false, event: None }, None);
-                        }
-                        dialog = own_file_dialog(ctx) => {
-                            return (
-                                ServerResponse::WaitResult { matched: false, event: Some(dialog) },
-                                None,
-                            );
-                        }
-                        ev_opt = portal.first_pending_event() => {
-                            if let Some(ev) = ev_opt {
-                                return (
-                                    ServerResponse::WaitResult {
-                                        matched: true,
-                                        event: Some(ev),
-                                    },
-                                    None,
-                                );
-                            }
-                        }
-                    }
-                }
-            }
             // Subscribe first, then replay: an event sent in between lands in
             // either `rx` or the history, never in neither.
             let mut rx = ctx.event_tx.subscribe();
@@ -695,18 +669,26 @@ async fn dispatch_message(
                     _ => std::future::pending().await,
                 }
             };
-            let event = tokio::select! {
-                ev = live => Some(ev),
-                _ = crawl => None,
-                _ = &mut deadline => None,
+            let named_window = async {
+                match &condition {
+                    WaitCondition::WindowOpened { app_id: Some(name) } => named_window(ctx, name).await,
+                    _ => std::future::pending().await,
+                }
             };
-            (
-                ServerResponse::WaitResult {
-                    matched: event.is_some(),
-                    event,
-                },
-                None,
-            )
+            let own_dialog = async {
+                match &condition {
+                    WaitCondition::PortalRequest => own_file_dialog(ctx).await,
+                    _ => std::future::pending().await,
+                }
+            };
+            let (matched, event) = tokio::select! {
+                ev = live => (true, Some(ev)),
+                ev = named_window => (true, Some(ev)),
+                ev = own_dialog => (false, Some(ev)),
+                _ = crawl => (false, None),
+                _ = &mut deadline => (false, None),
+            };
+            (ServerResponse::WaitResult { matched, event }, None)
         }
         ClientMessage::RespondPortal { request_id, result } => {
             let Some(ref portal) = ctx.portal else {
@@ -937,6 +919,37 @@ async fn dispatch_message(
 
 /// Fetch windows and re-crawl their trees, bumping `state_rev` (and emitting
 /// `TreeChanged`) for every tree that differs from the previous crawl.
+/// Resolves once a window goes by `name`: its app id, title or program, ignoring case.
+/// Agents usually know the command they launched, and some applications (LibreOffice)
+/// only set their final app id after the window has opened.
+async fn named_window(ctx: &Arc<IpcContext>, name: &str) -> ServerEvent {
+    let name = name.to_lowercase();
+    loop {
+        if let Ok((state_rev, windows)) = list_windows(ctx, None).await {
+            let found = windows.into_iter().find(|w| {
+                w.app_id.to_lowercase().contains(&name)
+                    || w.title.to_lowercase().contains(&name)
+                    || program_name(w.pid).is_some_and(|p| p.to_lowercase() == name)
+            });
+            if let Some(w) = found {
+                return ServerEvent::WindowOpened {
+                    state_rev,
+                    window_id: w.window_id,
+                    app_id: w.app_id,
+                    title: w.title,
+                };
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+}
+
+fn program_name(pid: u32) -> Option<String> {
+    let cmdline = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
+    let program = String::from_utf8_lossy(cmdline.split(|b| *b == 0).next()?).into_owned();
+    Some(program.rsplit('/').next()?.to_string())
+}
+
 /// Resolves once an application shows its own file dialog, which means that no portal
 /// request is coming.
 async fn own_file_dialog(ctx: &Arc<IpcContext>) -> ServerEvent {
@@ -950,10 +963,7 @@ async fn own_file_dialog(ctx: &Arc<IpcContext>) -> ServerEvent {
             let Ok(Ok((state_rev, _, trees))) = crawl.await else {
                 continue;
             };
-            fn has_chooser(nodes: &[wayagent_proto::A11yNode]) -> bool {
-                nodes.iter().any(|n| n.role == "file_chooser" || has_chooser(&n.children))
-            }
-            if trees.iter().any(|t| has_chooser(&t.nodes)) {
+            if trees.iter().any(|t| is_file_dialog(&t.nodes)) {
                 return ServerEvent::WindowOpened {
                     state_rev,
                     window_id: w.window_id,
@@ -963,6 +973,17 @@ async fn own_file_dialog(ctx: &Arc<IpcContext>) -> ServerEvent {
             }
         }
     }
+}
+
+/// GTK3 has a role for file dialogs. GTK4 does not, so also accept a dialog with a text
+/// field and a button named Save or Open. Missing one only costs the rest of the wait.
+fn is_file_dialog(nodes: &[wayagent_proto::A11yNode]) -> bool {
+    fn any(nodes: &[wayagent_proto::A11yNode], f: &dyn Fn(&wayagent_proto::A11yNode) -> bool) -> bool {
+        nodes.iter().any(|n| f(n) || any(&n.children, f))
+    }
+    any(nodes, &|n| n.role == "file_chooser")
+        || (any(nodes, &|n| n.states.iter().any(|s| s == "editable"))
+            && any(nodes, &|n| n.role == "button" && matches!(n.name.as_str(), "Save" | "Open")))
 }
 
 async fn refresh_state(
@@ -1083,7 +1104,7 @@ async fn list_windows(
 async fn replay_event(ctx: &IpcContext, condition: &WaitCondition) -> Option<ServerEvent> {
     let open_windows = match condition {
         // Portals replay their own pending queue.
-        WaitCondition::PortalRequest => return None,
+        WaitCondition::PortalRequest => return ctx.portal.as_ref()?.first_pending_event().await,
         // Without a baseline revision, "changed" can only mean "from now on".
         WaitCondition::TreeChanged { since_rev: None, .. } => return None,
         WaitCondition::WindowOpened { .. } => list_windows(ctx, None).await.ok()?.1,

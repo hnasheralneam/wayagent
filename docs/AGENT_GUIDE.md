@@ -99,7 +99,7 @@ wayagent ctl wait '{"condition":{"condition":"portal_request"}}'
 
 > **Good to know**: `desktop_wait(portal_request)` immediately returns any already-pending portal request even if the app triggered the file dialog *before* you called `desktop_wait`. You will not miss a portal request due to turn latency.
 
-`tree_changed` watches the window itself, so there is no need to poll `desktop_state` meanwhile. Pass `since_rev` to also match a change that already happened. `window_opened` matches windows that are still open.
+`tree_changed` watches the window itself, so there is no need to poll `desktop_state` meanwhile. Pass `since_rev` to also match a change that already happened. `window_opened` matches windows that are still open; `app_id` may be part of the app id or title, or the name of the program.
 
 ---
 

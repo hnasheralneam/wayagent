@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use wayagent_proto::framing::memfd_ipc;
 use wayagent_proto::{
     encode_frame, A11yNode, A11yTree, Action, ClientMessage, ErrorCode, MouseButton,
-    ServerResponse, SnapshotRegion, WaitCondition, WindowInfo,
+    ServerEvent, ServerResponse, SnapshotRegion, WaitCondition, WindowInfo,
 };
 
 struct Daemon {
@@ -301,6 +301,30 @@ fn window_opened_ignores_windows_that_have_closed() {
     d.signal_app("-TERM");
     poll("window to close", || d.state().1.is_empty().then_some(()));
     assert!(!d.wait(opened(), 500), "matched a closed window");
+}
+
+/// Agents name the program they launched, which need not be part of the app id.
+#[test]
+fn window_opened_accepts_the_program_name_and_title() {
+    let d = Daemon::start("named", &[]);
+    for name in ["gtk4-fixture", "ORG.wayagent", "wayagent-fixture"] {
+        assert!(d.wait(WaitCondition::WindowOpened { app_id: Some(name.into()) }, 1000), "{name}");
+    }
+    assert!(!d.wait(WaitCondition::WindowOpened { app_id: Some("firefox".into()) }, 500));
+}
+
+#[test]
+fn portal_wait_ends_when_the_application_shows_its_own_file_dialog() {
+    let d = Daemon::start("own-dialog", &["--file-dialog"]);
+    let started = std::time::Instant::now();
+    let wait = ClientMessage::WaitFor { condition: WaitCondition::PortalRequest, timeout_ms: 20_000 };
+    match d.call(wait) {
+        ServerResponse::WaitResult { matched: false, event: Some(ServerEvent::WindowOpened { title, .. }) } => {
+            assert_eq!(title, "Own Save Dialog")
+        }
+        other => panic!("expected the dialog's window, got {other:?}"),
+    }
+    assert!(started.elapsed() < Duration::from_secs(12), "{:?}", started.elapsed());
 }
 
 /// List items only offer actions such as "select", which do not pick the option.

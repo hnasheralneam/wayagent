@@ -13,6 +13,7 @@ fn main() -> glib::ExitCode {
     let popover = std::env::args().any(|a| a == "--popover");
     let new_instance = std::env::args().any(|a| a == "--new-instance");
     let notebook = std::env::args().any(|a| a == "--notebook");
+    let file_dialog = std::env::args().any(|a| a == "--file-dialog");
     let app = Application::builder()
         .application_id("org.wayagent.Fixture")
         .flags(if new_instance {
@@ -32,9 +33,26 @@ fn main() -> glib::ExitCode {
         } else {
             build_standard_window(app);
         }
+        if file_dialog {
+            let parent = app.active_window();
+            // Opens after the test has started to wait.
+            glib::timeout_add_seconds_local_once(4, move || show_own_file_dialog(parent.as_ref()));
+        }
     });
 
     app.run_with_args::<&str>(&[])
+}
+
+/// A file dialog drawn by the application itself, without the portal.
+#[allow(deprecated)]
+fn show_own_file_dialog(parent: Option<&Window>) {
+    gtk4::FileChooserDialog::new(
+        Some("Own Save Dialog"),
+        parent,
+        gtk4::FileChooserAction::Save,
+        &[("Save", gtk4::ResponseType::Accept)],
+    )
+    .present();
 }
 
 fn build_canvas_window(app: &Application) {
