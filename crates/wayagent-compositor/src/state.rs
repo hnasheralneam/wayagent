@@ -185,6 +185,8 @@ pub enum CompositorCommand {
     PasteDelivered {
         reply: oneshot::Sender<bool>,
     },
+    /// Stop offering the text: it is about to be typed instead.
+    CancelPaste,
     CheckSettled {
         window_id: String,
         quiet_ms: u64,
@@ -730,6 +732,7 @@ impl WayAgentState {
             CompositorCommand::CheckRev { reply } => {
                 let _ = reply.send(self.state_rev);
             }
+            CompositorCommand::CancelPaste => self.pending_paste_text = None,
             CompositorCommand::PasteDelivered { reply } => {
                 let _ = reply.send(self.paste_delivered);
             }

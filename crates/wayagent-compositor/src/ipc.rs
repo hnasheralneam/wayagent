@@ -1220,11 +1220,34 @@ const SEMANTIC_CLICK_DELAY: Duration = Duration::from_millis(300);
 /// Calc occasionally needed more than 200 ms.
 const CLICK_TO_KEY_DELAY: Duration = Duration::from_millis(500);
 
+/// Longer text is pasted, as are line breaks and characters that are not on the keyboard.
+const MAX_KEYED_TEXT: usize = 256;
+
+/// Browsers pass the text on to another process before it appears.
+const PASTE_INSERT_DELAY: Duration = Duration::from_millis(200);
+
+const SHORTCUT_TO_TEXT_DELAY: Duration = Duration::from_millis(300);
+
 /// Leaves a portal request time to arrive first.
 const OWN_DIALOG_POLL: Duration = Duration::from_millis(1000);
 
 /// How often to retry a state read that raced with a window opening or closing.
 const MAX_STATE_ATTEMPTS: usize = 3;
+
+/// Whether a key press may open or focus something else. Selecting everything, moving the
+/// caret and plain letters do not.
+fn may_move_focus(action: &Action) -> bool {
+    let Action::PressKey { keysym, modifiers } = action else {
+        return false;
+    };
+    let (key, extra) = wayagent_proto::parse_key(keysym);
+    let shortcut = modifiers
+        .iter()
+        .chain(&extra)
+        .any(|m| !matches!(m, wayagent_proto::Modifier::Shift));
+    let function_key = key.len() > 1 && key.starts_with(['F', 'f']) && key[1..].parse::<u8>().is_ok();
+    (shortcut && !key.eq_ignore_ascii_case("a")) || key.eq_ignore_ascii_case("return") || function_key
+}
 
 /// One `ExecuteBatch` in progress.
 struct Batch<'a> {
@@ -1253,7 +1276,20 @@ impl Batch<'_> {
                     self.executed += 1;
                 }
                 Action::ClickRef { ref_id, button } => {
-                    let a11y = self.ready_for_semantic_action().await?;
+                    let mut a11y = self.ready_for_semantic_action().await?;
+                    if let Some((x, y)) = a11y.closed_list_of(self.window_id, &ref_id).await {
+                        // The options of a closed list are in the tree but not on screen.
+                        self.pending.push((Action::ClickPos { x, y, button }, false));
+                        self.flush().await?;
+                        tokio::time::sleep(CLICK_TO_KEY_DELAY).await;
+                        a11y = self.ready_for_semantic_action().await?;
+                        if a11y.closed_list_of(self.window_id, &ref_id).await.is_some() {
+                            return Err(WireError::new(
+                                ErrorCode::ErrInvalidAction,
+                                format!("{ref_id} is an option of a list that was closed. The list has been clicked: call desktop_state and pick the option from the open list"),
+                            ));
+                        }
+                    }
                     match a11y.click_ref(self.window_id, &ref_id).await {
                         Ok(ClickRefOutcome::ExecutedSemantically) => {
                             self.executed += 1;
@@ -1306,6 +1342,16 @@ impl Batch<'_> {
         Ok(())
     }
 
+    /// A shortcut can open the field that the text is meant for. Browsers do so with a
+    /// delay, and without a pause the first characters are lost.
+    async fn let_shortcut_land(&mut self) -> Result<(), WireError> {
+        if matches!(self.pending.last(), Some((key, _)) if may_move_focus(key)) {
+            self.flush().await?;
+            tokio::time::sleep(SHORTCUT_TO_TEXT_DELAY).await;
+        }
+        Ok(())
+    }
+
     async fn type_into_ref(
         &mut self,
         ref_id: &str,
@@ -1352,36 +1398,68 @@ impl Batch<'_> {
         self.type_into_focus(text, replace, submit).await
     }
 
-    /// Type through the compositor. Long or non-ASCII text is pasted, which the
-    /// application completes asynchronously, so wait for it: later input would
-    /// otherwise overtake the text or replace the clipboard under it.
+    /// Type through the compositor, with key presses where possible: they arrive in order
+    /// and work in terminals and web pages. Other text is pasted, which the application
+    /// completes asynchronously, so wait for it: later input would otherwise overtake it.
     async fn type_into_focus(
         &mut self,
         text: String,
         replace: bool,
         submit: bool,
     ) -> Result<(), WireError> {
+        self.let_shortcut_land().await?;
         self.let_click_land().await?;
-        let pasted = crate::input::types_via_clipboard(&text);
-        let typing = Action::TypeText {
+        let typing = |text: String, replace| Action::TypeText {
             ref_id: None,
             text,
             replace,
-            submit: submit && !pasted,
+            submit: false,
         };
-        self.pending.push((typing, !(pasted && submit)));
-        if !pasted {
-            return Ok(());
+        if text.len() <= MAX_KEYED_TEXT && crate::input::can_type_by_key(&text) {
+            if replace {
+                self.pending.push((typing(String::new(), true), false));
+            }
+            self.type_by_key(&text).await?;
+        } else {
+            self.pending.push((typing(text.clone(), replace), false));
+            self.flush().await?;
+            if !self.paste_accepted().await {
+                if !crate::input::can_type_by_key(&text) {
+                    return Err(WireError::new(
+                        ErrorCode::ErrTimeout,
+                        "the application did not accept the pasted text; is a text field focused?",
+                    ));
+                }
+                self.type_by_key(&text).await?;
+            }
         }
-        self.flush().await?;
-        self.wait_for_paste().await?;
         if submit {
             self.pending.push((press("Return", vec![]), true));
+        } else {
+            self.executed += 1;
         }
         Ok(())
     }
 
-    async fn wait_for_paste(&self) -> Result<(), WireError> {
+    async fn type_by_key(&mut self, text: &str) -> Result<(), WireError> {
+        // In small pieces, so that a busy application can keep up.
+        let chars: Vec<char> = text.chars().collect();
+        for piece in chars.chunks(crate::input::MAX_KEYED_CHARS) {
+            let typing = Action::TypeText {
+                ref_id: None,
+                text: piece.iter().collect(),
+                replace: false,
+                submit: false,
+            };
+            self.pending.push((typing, false));
+            self.flush().await?;
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        Ok(())
+    }
+
+    /// Whether the application fetched the pasted text in time.
+    async fn paste_accepted(&self) -> bool {
         let deadline = tokio::time::Instant::now()
             + Duration::from_millis(crate::input::PASTE_TIMEOUT_MS);
         while tokio::time::Instant::now() < deadline {
@@ -1392,15 +1470,13 @@ impl Batch<'_> {
                 .send(CompositorCommand::PasteDelivered { reply: tx });
             if rx.await.unwrap_or(false) {
                 // Fetched; leave the application a moment to insert it.
-                tokio::time::sleep(Duration::from_millis(50)).await;
-                return Ok(());
+                tokio::time::sleep(PASTE_INSERT_DELAY).await;
+                return true;
             }
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
-        Err(WireError::new(
-            ErrorCode::ErrTimeout,
-            "the application did not accept the pasted text; is a text field focused?",
-        ))
+        let _ = self.ctx.cmd_tx.send(CompositorCommand::CancelPaste);
+        false
     }
 
     /// Accessibility actions bypass the compositor's own revision and takeover

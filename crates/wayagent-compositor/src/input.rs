@@ -5,7 +5,7 @@ use smithay::input::pointer::{AxisFrame, ButtonEvent, MotionEvent};
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::utils::{Logical, Point};
 use smithay::wayland::selection::data_device::set_data_device_selection;
-use wayagent_proto::{Action, ErrorCode, Modifier, MouseButton, WireError};
+use wayagent_proto::{parse_key, Action, ErrorCode, Modifier, MouseButton, WireError};
 use xkbcommon::xkb;
 
 use crate::state::WayAgentState;
@@ -26,6 +26,8 @@ const KEY_V: u32 = 47;
 const KEY_ENTER: u32 = 28;
 
 /// How long an application may take to fetch pasted text.
+/// How much text goes out as key presses in one step.
+pub const MAX_KEYED_CHARS: usize = 16;
 pub const PASTE_TIMEOUT_MS: u64 = 1000;
 
 pub fn execute_action(
@@ -117,7 +119,13 @@ pub fn execute_action(
             Ok(())
         }
         Action::PressKey { keysym, modifiers } => {
-            let sym = xkb::keysym_from_name(keysym, xkb::KEYSYM_CASE_INSENSITIVE);
+            let (name, extra) = parse_key(keysym);
+            let mut chars = name.chars();
+            let sym = match (chars.next(), chars.next()) {
+                // "/" or "?" rather than "slash" or "question".
+                (Some(ch), None) => xkb::Keysym::from_char(ch),
+                _ => xkb::keysym_from_name(&name, xkb::KEYSYM_CASE_INSENSITIVE),
+            };
             if sym == xkb::Keysym::NoSymbol {
                 return Err(WireError::new(
                     ErrorCode::ErrInvalidAction,
@@ -126,6 +134,11 @@ pub fn execute_action(
             }
             if let Some((evdev_code, needs_shift)) = find_evdev_for_keysym(sym) {
                 let mut mods = modifiers.clone();
+                for m in extra {
+                    if !mods.contains(&m) {
+                        mods.push(m);
+                    }
+                }
                 if needs_shift && !mods.contains(&Modifier::Shift) {
                     mods.push(Modifier::Shift);
                 }
@@ -350,7 +363,7 @@ fn inject_scroll(
 }
 
 pub fn types_via_clipboard(text: &str) -> bool {
-    text.len() > 16 || text.contains('\n') || !text.is_ascii()
+    text.len() > MAX_KEYED_CHARS || text.contains('\n') || !text.is_ascii()
 }
 
 fn inject_text(state: &mut WayAgentState, app_id: &str, text: &str) {
@@ -368,6 +381,21 @@ fn inject_text(state: &mut WayAgentState, app_id: &str, text: &str) {
             inject_via_clipboard(state, app_id, &ch.to_string());
         }
     }
+}
+
+/// Terminals paste with Ctrl+Shift+V. One that is missing here still works: text it does
+/// not accept as a paste is typed key by key.
+fn is_terminal(app_id: &str) -> bool {
+    let id = app_id.to_ascii_lowercase();
+    id.contains("term")
+        || ["foot", "alacritty", "kitty", "konsole", "ghostty", "ptyxis", "tilix", "org.gnome.console"]
+            .iter()
+            .any(|name| id.contains(name))
+}
+
+/// Whether every character is on the keyboard, so the text can do without a paste.
+pub fn can_type_by_key(text: &str) -> bool {
+    text.chars().all(|ch| find_evdev_for_keysym(xkb::Keysym::from_char(ch)).is_some())
 }
 
 fn inject_via_clipboard(state: &mut WayAgentState, app_id: &str, text: &str) {
@@ -398,11 +426,7 @@ fn inject_via_clipboard(state: &mut WayAgentState, app_id: &str, text: &str) {
         (),
     );
 
-    let is_terminal = matches!(
-        app_id.to_ascii_lowercase().as_str(),
-        "foot" | "alacritty" | "kitty" | "org.gnome.terminal" | "org.wezfurlong.wezterm"
-    );
-    let mods = if is_terminal {
+    let mods = if is_terminal(app_id) {
         vec![Modifier::Ctrl, Modifier::Shift]
     } else {
         vec![Modifier::Ctrl]

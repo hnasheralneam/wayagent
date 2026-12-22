@@ -659,6 +659,32 @@ impl A11yBridge {
         Some(ClickRefOutcome::PressShortcut(key, modifiers))
     }
 
+    /// Where to click to open the list that `ref_id` is an option of, if it is closed.
+    pub async fn closed_list_of(&self, window_id: &str, ref_id: &str) -> Option<(i32, i32)> {
+        let key = (window_id.to_string(), ref_id.to_string());
+        let option = self.ref_table.read().await.get(&key).cloned()?;
+        if self.is_pid_locked(option.pid).await {
+            return None;
+        }
+        let mut id = (option.bus_name, option.object_path);
+        let role = proxy!(self, AccessibleProxy, &id)?.get_role().await.ok()?;
+        if !matches!(role, Role::MenuItem | Role::ListItem) {
+            return None;
+        }
+        // combo_box > menu > menu_item
+        for _ in 0..3 {
+            let parent = proxy!(self, AccessibleProxy, &id)?.parent().await.ok()?;
+            id = (parent.name_as_str()?.to_string(), parent.path_as_str().to_string());
+            let proxy = proxy!(self, AccessibleProxy, &id)?;
+            if proxy.get_role().await.ok()? == Role::ComboBox {
+                let states = proxy.get_state().await.ok()?;
+                let closed = states.contains(State::Expandable) && !states.contains(State::Expanded);
+                return if closed { Some(self.extents(&id).await?.center()) } else { None };
+            }
+        }
+        None
+    }
+
     /// Replace the text of `ref_id`, or append to it, via the `EditableText` interface.
     /// Returns `Ok(true)` if executed semantically, `Ok(false)` to fall back to compositor typing.
     pub async fn type_text_ref(
@@ -694,10 +720,12 @@ impl A11yBridge {
             .and_then(|b| b.path(resolved.object_path.as_str()))
         {
             if let Ok(ep) = eb.build().await {
+                let id = (resolved.bus_name.clone(), resolved.object_path.clone());
+                let before = self.contents(&id).await;
                 let done = if replace {
                     ep.set_text_contents(text).await.unwrap_or(false)
                 } else {
-                    match self.char_count(&(resolved.bus_name.clone(), resolved.object_path.clone())).await {
+                    match self.char_count(&id).await {
                         // Toolkits disagree on whether the length is bytes or characters,
                         // so only ASCII is unambiguous.
                         Some(end) if text.is_ascii() => ep
@@ -707,13 +735,47 @@ impl A11yBridge {
                         _ => false,
                     }
                 };
-                if done {
+                if done && self.text_arrived(&id, before, text, replace).await {
                     debug!(%ref_id, len = text.len(), replace, "executed semantic text edit");
                     return Ok(true);
                 }
             }
         }
         Ok(false)
+    }
+
+    /// Length and text of a field. The text of a password field is not read.
+    async fn contents(&self, id: &ObjectId) -> Option<(i32, Option<String>)> {
+        let len = self.char_count(id).await?;
+        let role = proxy!(self, AccessibleProxy, id)?.get_role().await.ok()?;
+        if role == Role::PasswordText {
+            return Some((len, None));
+        }
+        Some((len, proxy!(self, TextProxy, id)?.get_text(0, len).await.ok()))
+    }
+
+    /// Firefox accepts an edit without making it, so a reported success needs checking.
+    /// Fields may reformat what they get: any change counts.
+    async fn text_arrived(
+        &self,
+        id: &ObjectId,
+        before: Option<(i32, Option<String>)>,
+        text: &str,
+        replace: bool,
+    ) -> bool {
+        if before.is_none() || (text.is_empty() && !replace) {
+            return true;
+        }
+        for _ in 0..10 {
+            let now = self.contents(id).await;
+            let already_there = replace
+                && matches!(&now, Some((_, Some(value))) if value.trim_end() == text.trim_end());
+            if now != before || already_there {
+                return true;
+            }
+            tokio::time::sleep(Duration::from_millis(30)).await;
+        }
+        false
     }
 
     async fn char_count(&self, id: &ObjectId) -> Option<i32> {
@@ -794,7 +856,10 @@ fn drop_blank_items(raw: &mut [RawNode]) -> Vec<bool> {
     // Children always come after their parent, so go backwards.
     for index in (0..raw.len()).rev() {
         let n = &raw[index];
-        blank[index] = matches!(n.role, Role::ListItem | Role::DrawingArea | Role::Icon | Role::Image)
+        blank[index] = matches!(
+            n.role,
+            Role::ListItem | Role::DrawingArea | Role::Icon | Role::Image | Role::Menu | Role::TableCell
+        )
             && n.name.trim().is_empty()
             && n.value_len.is_none()
             && n.omitted_children.is_none()
@@ -805,8 +870,10 @@ fn drop_blank_items(raw: &mut [RawNode]) -> Vec<bool> {
     for index in 0..raw.len() {
         let children = std::mem::take(&mut raw[index].children);
         let count = children.iter().filter(|&&c| blank[c]).count();
-        let drop_blanks = dropped[index] || count > MAX_BLANK_ITEMS;
-        if !dropped[index] && drop_blanks {
+        // A row that has text says what it is without its empty cells.
+        let row = raw[index].role == Role::TableCell && count < children.len();
+        let drop_blanks = dropped[index] || row || count > MAX_BLANK_ITEMS;
+        if !dropped[index] && drop_blanks && count > 0 {
             *raw[index].omitted_children.get_or_insert(0) += count;
         }
         for &c in &children {
@@ -815,6 +882,25 @@ fn drop_blank_items(raw: &mut [RawNode]) -> Vec<bool> {
         raw[index].children = children.into_iter().filter(|&c| !dropped[c]).collect();
     }
     dropped
+}
+
+/// Labels and icons that only repeat the control they are in: button "Save" > label "Save".
+fn repeated_labels(raw: &[RawNode]) -> Vec<bool> {
+    let mut repeated = vec![false; raw.len()];
+    for parent in raw.iter().filter(|p| !p.name.trim().is_empty()) {
+        for &c in &parent.children {
+            let n = &raw[c];
+            repeated[c] = matches!(n.role, Role::Label | Role::Static | Role::Icon | Role::Image)
+                && n.children.is_empty()
+                && n.actions.is_empty()
+                && n.value_len.is_none()
+                && n.omitted_children.is_none()
+                && !n.states.iter().any(|s| matches!(s.as_str(), "focused" | "checked" | "selected"))
+                && (n.name.trim() == parent.name.trim()
+                    || (n.name.trim().is_empty() && is_control(parent.role)));
+        }
+    }
+    repeated
 }
 
 fn build_tree(
@@ -827,13 +913,15 @@ fn build_tree(
 ) -> Vec<A11yNode> {
     let offsets = duplicated_offsets(raw);
     let dropped = drop_blank_items(raw);
+    let repeated = repeated_labels(raw);
     let mut budget = MAX_NODES;
     let keep: Vec<bool> = raw
         .iter()
-        .zip(dropped)
-        .map(|(n, dropped)| {
+        .zip(dropped.into_iter().zip(repeated))
+        .map(|(n, (dropped, repeated))| {
             let keep = budget > 0
                 && !dropped
+                && !repeated
                 && (n.omitted_children.is_some()
                     || !should_prune_layout_box(
                         n.role, &n.name, &n.actions, n.value_len, &n.states,

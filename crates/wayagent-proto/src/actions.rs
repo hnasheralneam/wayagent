@@ -26,10 +26,76 @@ impl Default for MouseButton {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Modifier {
+    // Agents use the spellings of other tools as well.
+    #[serde(alias = "Ctrl", alias = "CTRL", alias = "control", alias = "Control")]
     Ctrl,
+    #[serde(alias = "Alt", alias = "ALT")]
     Alt,
+    #[serde(alias = "Shift", alias = "SHIFT")]
     Shift,
+    #[serde(alias = "Super", alias = "SUPER", alias = "meta", alias = "Meta")]
     Super,
+}
+
+impl Modifier {
+    fn from_name(name: &str) -> Option<Self> {
+        match name.to_ascii_lowercase().as_str() {
+            "ctrl" | "control" => Some(Self::Ctrl),
+            "alt" => Some(Self::Alt),
+            "shift" => Some(Self::Shift),
+            "super" | "meta" => Some(Self::Super),
+            _ => None,
+        }
+    }
+}
+
+/// Split a combination such as "ctrl+shift+s" into its key and modifiers, and turn
+/// everyday key names into XKB ones. Other names are returned unchanged.
+pub fn parse_key(name: &str) -> (String, Vec<Modifier>) {
+    let mut key = name;
+    let mut modifiers = Vec::new();
+    while let Some((first, rest)) = key.split_once('+').filter(|(_, rest)| !rest.is_empty()) {
+        let Some(modifier) = Modifier::from_name(first) else {
+            break;
+        };
+        modifiers.push(modifier);
+        key = rest;
+    }
+    let xkb = match key.to_ascii_lowercase().as_str() {
+        "enter" => "Return",
+        "esc" => "Escape",
+        "del" => "Delete",
+        "pageup" => "Prior",
+        "pagedown" => "Next",
+        "arrowup" => "Up",
+        "arrowdown" => "Down",
+        "arrowleft" => "Left",
+        "arrowright" => "Right",
+        _ => key,
+    };
+    (xkb.to_string(), modifiers)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keys_are_understood_in_the_spellings_agents_use() {
+        use Modifier::*;
+        for (name, key, modifiers) in [
+            ("s", "s", vec![]),
+            ("Ctrl+Shift+S", "S", vec![Ctrl, Shift]),
+            ("ctrl+Enter", "Return", vec![Ctrl]),
+            ("ctrl++", "+", vec![Ctrl]),
+            ("+", "+", vec![]),
+            ("Page_Up", "Page_Up", vec![]),
+        ] {
+            assert_eq!(parse_key(name), (key.to_string(), modifiers), "{name}");
+        }
+        let parsed: Vec<Modifier> = serde_json::from_str(r#"["Ctrl", "control", "SHIFT"]"#).unwrap();
+        assert_eq!(parsed, [Ctrl, Ctrl, Shift]);
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

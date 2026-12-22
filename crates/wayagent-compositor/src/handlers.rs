@@ -195,6 +195,7 @@ impl CompositorHandler for WayAgentState {
             self.bump_rev();
         }
         for (window_id, app_id, title) in to_announce {
+            self.focus_window(&window_id);
             let _ = self.event_tx.send(ServerEvent::WindowOpened {
                 state_rev: self.state_rev,
                 window_id,
@@ -301,6 +302,10 @@ impl XdgShellHandler for WayAgentState {
         }
     }
 
+    fn title_changed(&mut self, surface: ToplevelSurface) {
+        self.sync_metadata(&surface);
+    }
+
     fn toplevel_destroyed(&mut self, surface: ToplevelSurface) {
         let wl_surface = surface.wl_surface();
         let found = self
@@ -332,6 +337,11 @@ impl XdgShellHandler for WayAgentState {
                     });
                 }
                 info!(window_id = %wid, state_rev = rev, "unmapped virtual window");
+                // Back to the newest remaining window, as on any desktop.
+                let next = self.windows.values().max_by_key(|w| w.index);
+                if let Some(next) = next.map(|w| w.window_id.clone()) {
+                    self.focus_window(&next);
+                }
             }
         }
     }
@@ -474,6 +484,48 @@ impl WayAgentState {
             ControlMode::HumanTakeover { locked_pid, .. } => client
                 .get_credentials(&self.display_handle)
                 .is_ok_and(|c| c.pid as u32 == locked_pid),
+        }
+    }
+
+    /// Give a window the keyboard as soon as it opens. Some applications drop the first
+    /// key when it arrives together with the focus.
+    fn focus_window(&mut self, window_id: &str) {
+        if !matches!(self.control_mode, ControlMode::AgentControl) || self.popup_grab.is_some() {
+            return;
+        }
+        let surface = self
+            .windows
+            .get(window_id)
+            .and_then(|w| Some(w.window.toplevel()?.wl_surface().clone()));
+        if let (Some(surface), Some(keyboard)) = (surface, self.seat.get_keyboard()) {
+            let serial = self.next_serial();
+            keyboard.set_focus(self, Some(surface), serial);
+        }
+    }
+
+    /// Take over a changed title or app id. Applications may not redraw afterwards, so this
+    /// cannot wait for the next commit.
+    fn sync_metadata(&mut self, surface: &ToplevelSurface) {
+        let (title, app_id) = with_states(surface.wl_surface(), |states| {
+            let data = states.data_map.get::<XdgToplevelSurfaceData>();
+            data.map(|d| d.lock().unwrap())
+                .map(|d| (d.title.clone(), d.app_id.clone()))
+                .unwrap_or_default()
+        });
+        let window = self
+            .windows
+            .values_mut()
+            .find(|w| w.window.toplevel() == Some(surface) && !w.open_event_pending);
+        let Some(window) = window else { return };
+        let mut changed = false;
+        for (current, new) in [(&mut window.title, title), (&mut window.app_id, app_id)] {
+            if let Some(new) = new.filter(|new| new != current) {
+                *current = new;
+                changed = true;
+            }
+        }
+        if changed {
+            self.bump_rev();
         }
     }
 
