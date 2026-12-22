@@ -47,6 +47,9 @@ pub struct A11yNode {
     pub bbox: Option<Rect>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub actions: Vec<String>,
+    /// Children left out because there are too many to list (e.g. spreadsheet cells).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub omitted_children: Option<usize>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub children: Vec<A11yNode>,
 }

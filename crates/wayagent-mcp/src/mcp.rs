@@ -292,12 +292,19 @@ async fn call_tool(name: &str, args: Value, client: &WayagentClient) -> Result<V
                 .get("include_bboxes")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false);
-            let (resp, _) = client
+            let (mut resp, _) = client
                 .call(ClientMessage::GetState {
                     window_id,
                     include_bboxes,
                 })
                 .await?;
+            if let ServerResponse::State { ref mut trees, .. } = resp {
+                // `compact_text` already carries the tree; the nested form costs several
+                // times as many tokens.
+                for tree in trees {
+                    tree.nodes.clear();
+                }
+            }
             Ok(format_text_result(&resp))
         }
         "desktop_act" => {
@@ -442,7 +449,7 @@ async fn call_tool(name: &str, args: Value, client: &WayagentClient) -> Result<V
 
 fn format_text_result(resp: &ServerResponse) -> Value {
     let is_err = matches!(resp, ServerResponse::Error { .. });
-    let text = serde_json::to_string_pretty(resp).unwrap_or_else(|_| format!("{resp:?}"));
+    let text = serde_json::to_string(resp).unwrap_or_else(|_| format!("{resp:?}"));
     json!({
         "isError": is_err,
         "content": [{ "type": "text", "text": text }]
@@ -453,7 +460,7 @@ fn format_response_with_optional_image(resp: &ServerResponse, img_bytes: Option<
     let is_err = matches!(resp, ServerResponse::Error { .. });
     let mut content = vec![json!({
         "type": "text",
-        "text": serde_json::to_string_pretty(resp).unwrap_or_else(|_| format!("{resp:?}"))
+        "text": serde_json::to_string(resp).unwrap_or_else(|_| format!("{resp:?}"))
     })];
     if let Some(bytes) = img_bytes {
         let mime = if bytes.starts_with(b"RIFF") {

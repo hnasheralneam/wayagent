@@ -325,7 +325,8 @@ fn dogfood_regressions_e2e() {
         assert!(matches!(accept_resp, ServerResponse::PortalResponded { .. }));
 
         let save_deadline = Instant::now() + Duration::from_secs(3);
-        while !nested_out.exists() {
+        // The file exists before its content does.
+    while std::fs::read(&nested_out).map_or(true, |b| b.is_empty()) {
             assert!(
                 Instant::now() < save_deadline,
                 "B2 nit: nested save file was not created at {}",

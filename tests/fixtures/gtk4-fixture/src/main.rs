@@ -4,7 +4,7 @@ use std::rc::Rc;
 use gtk4::glib;
 use gtk4::prelude::*;
 use gtk4::{
-    Application, ApplicationWindow, Box as GtkBox, Button, DrawingArea, Entry, FileDialog, Label,
+    Application, ApplicationWindow, Box as GtkBox, Button, DrawingArea, DropDown, Entry, FileDialog, Label,
     MenuButton, Orientation, Popover, Window,
 };
 
@@ -85,6 +85,13 @@ fn build_popover_window(app: &Application) {
 
     let vbox = GtkBox::new(Orientation::Vertical, 0);
     vbox.append(&menu);
+    let choice = DropDown::from_strings(&["Standard", "Express"]);
+    let status_ref = status.clone();
+    choice.connect_selected_notify(move |c| {
+        status_ref.set_text(&format!("Chosen: {}", c.selected()));
+    });
+    choice.set_margin_top(400);
+    vbox.append(&choice);
     status.set_vexpand(true);
     status.set_valign(gtk4::Align::End);
     vbox.append(&status);

@@ -298,3 +298,34 @@ fn window_opened_ignores_windows_that_have_closed() {
     poll("window to close", || d.state().1.is_empty().then_some(()));
     assert!(!d.wait(opened(), 500), "matched a closed window");
 }
+
+/// List items only offer actions such as "select", which do not pick the option.
+#[test]
+fn click_ref_picks_a_dropdown_option() {
+    let d = Daemon::start("dropdown", &["--popover"]);
+    d.act_ok(vec![click_ref(&d.find("Standard"))]);
+    let option = poll("open list", || {
+        fn item<'a>(nodes: &'a [A11yNode]) -> Option<&'a A11yNode> {
+            nodes.iter().find_map(|n| {
+                let express = n.children.iter().any(|c| c.name == "Express");
+                if n.role == "list_item" && express { Some(n) } else { item(&n.children) }
+            })
+        }
+        item(&d.tree("w1")?.nodes).cloned()
+    });
+    d.act_ok(vec![click_ref(&option)]);
+    d.wait_for_text("Chosen: 1");
+
+    // The first pointer click after a popup closes must not be swallowed.
+    d.act_ok(vec![click(640, 56)]);
+    d.wait_for_text("Popover Item");
+}
+
+#[test]
+fn clicks_outside_the_canvas_are_rejected() {
+    let d = Daemon::start("bounds", &[]);
+    match d.act(d.stable_rev(), vec![click(100, 5000)]) {
+        ServerResponse::Error { error } => assert_eq!(error.code, ErrorCode::ErrInvalidAction),
+        other => panic!("expected an error, got {other:?}"),
+    }
+}

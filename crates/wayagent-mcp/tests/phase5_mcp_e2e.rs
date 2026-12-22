@@ -293,7 +293,8 @@ async fn phase5_full_mcp_stdio_e2e() {
 
     // Verify file written to disk
     let start = Instant::now();
-    while !out_file.exists() {
+    // The file exists before its content does.
+    while std::fs::read(&out_file).map_or(true, |b| b.is_empty()) {
         assert!(start.elapsed() < Duration::from_secs(5));
         tokio::time::sleep(Duration::from_millis(50)).await;
     }

@@ -33,7 +33,7 @@ pub fn execute_action(
     window_id: &str,
     action: &Action,
 ) -> Result<(), WireError> {
-    let (window, wl_surface, app_id) = {
+    let (window, wl_surface, app_id, canvas) = {
         let Some(managed) = state.windows.get(window_id) else {
             return Err(WireError::new(
                 ErrorCode::ErrWindowNotFound,
@@ -46,10 +46,15 @@ pub fn execute_action(
             .ok_or_else(|| WireError::new(ErrorCode::ErrInternal, "window has no toplevel"))?
             .wl_surface()
             .clone();
-        (managed.window.clone(), surf, managed.app_id.clone())
+        (
+            managed.window.clone(),
+            surf,
+            managed.app_id.clone(),
+            (managed.width, managed.height),
+        )
     };
 
-    dismiss_foreign_popup_grab(state, &wl_surface);
+    release_stale_popup_grab(state, &wl_surface);
 
     // Ensure keyboard focus is on target surface
     let serial = state.next_serial();
@@ -59,6 +64,13 @@ pub fn execute_action(
 
     match action {
         Action::ClickPos { x, y, button } => {
+            let (width, height) = canvas;
+            if !(0..width).contains(x) || !(0..height).contains(y) {
+                return Err(WireError::new(
+                    ErrorCode::ErrInvalidAction,
+                    format!("click at {x},{y} is outside the {width}x{height} window; scroll it into view first"),
+                ));
+            }
             inject_click(state, &window, *x as f64, *y as f64, *button);
             Ok(())
         }
@@ -148,19 +160,20 @@ fn pointer_focus(window: &Window, at: (f64, f64)) -> Option<(WlSurface, Point<f6
     Some((surface, origin.to_f64() - geometry))
 }
 
-/// An open menu grabs the keyboard. Close it before input goes to another window,
-/// otherwise that window's keystrokes would land in the menu's application.
-fn dismiss_foreign_popup_grab(state: &mut WayAgentState, target: &WlSurface) {
-    if !matches!(&state.popup_grab, Some((root, _)) if root != target) {
+/// Drop a menu's input grab once it no longer applies: either the menu has closed
+/// (Smithay would otherwise swallow the next pointer motion), or input is meant for
+/// another window, whose keystrokes must not land in the menu's application.
+fn release_stale_popup_grab(state: &mut WayAgentState, target: &WlSurface) {
+    let stale = matches!(&state.popup_grab, Some((root, grab)) if root != target || grab.has_ended());
+    if !stale {
         return;
     }
     let Some((_, mut grab)) = state.popup_grab.take() else {
         return;
     };
-    if grab.has_ended() {
-        return;
+    if !grab.has_ended() {
+        grab.ungrab(PopupUngrabStrategy::All);
     }
-    grab.ungrab(PopupUngrabStrategy::All);
     if let Some(kbd) = state.seat.get_keyboard() {
         kbd.unset_grab(state);
     }

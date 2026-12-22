@@ -1,5 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::{anyhow, Context, Result};
 use atspi::proxy::accessible::AccessibleProxy;
@@ -8,18 +9,59 @@ use atspi::proxy::component::ComponentProxy;
 use atspi::proxy::editable_text::EditableTextProxy;
 use atspi::proxy::text::TextProxy;
 use atspi::{CoordType, Interface, Role, State};
+use futures_util::StreamExt;
 use tokio::sync::{Mutex, RwLock};
-use tracing::{debug, info};
+use tracing::{debug, info, warn};
 use wayagent_proto::{A11yNode, A11yTree, Rect};
 use zbus::Connection;
 
 const MAX_DEPTH: usize = 24;
 const MAX_NODES: usize = 1000;
 const MAX_VISITED_NODES: usize = 4000;
+/// Children listed per node, and the count beyond which asking for the list is unsafe.
+const MAX_CHILDREN: usize = 500;
+const MAX_LISTABLE_CHILDREN: usize = 10_000;
+const CRAWL_CONCURRENCY: usize = 16;
+const NODE_TIMEOUT: Duration = Duration::from_secs(2);
+const CRAWL_TIMEOUT: Duration = Duration::from_secs(8);
+
+/// Bus name and object path of an accessible.
+type ObjectId = (String, String);
+
+/// Build an uncached proxy for `$id`, or `None` if its address is invalid.
+macro_rules! proxy {
+    ($bridge:expr, $proxy:ident, $id:expr) => {
+        async {
+            $proxy::builder(&$bridge.conn)
+                .destination($id.0.as_str())
+                .ok()?
+                .path($id.1.as_str())
+                .ok()?
+                .cache_properties(zbus::proxy::CacheProperties::No)
+                .build()
+                .await
+                .ok()
+        }
+        .await
+    };
+}
+
+/// One accessible as fetched, before pruning. `children` indexes into the fetched list.
+struct RawNode {
+    id: ObjectId,
+    role: Role,
+    name: String,
+    states: Vec<String>,
+    value_len: Option<usize>,
+    bbox: Option<Rect>,
+    actions: Vec<String>,
+    omitted_children: Option<usize>,
+    child_ids: Vec<ObjectId>,
+    children: Vec<usize>,
+}
 
 struct CrawlState {
     emitted: usize,
-    visited: usize,
     next_seq: usize,
     existing_ids: HashMap<(String, String), String>,
     seen_ids: HashMap<(String, String), String>,
@@ -51,6 +93,7 @@ pub struct ResolvedRef {
     pub object_path: String,
     pub bbox: Option<Rect>,
     pub actions: Vec<String>,
+    pub is_text: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -173,7 +216,6 @@ impl A11yBridge {
 
         let mut crawl = CrawlState {
             emitted: 0,
-            visited: 0,
             next_seq,
             existing_ids,
             seen_ids: HashMap::new(),
@@ -183,28 +225,11 @@ impl A11yBridge {
         let nodes = if let Some((bus_name, obj_path)) = target_app {
             // If the application has multiple top-level frames/dialogs, match the one
             // corresponding to this window's title so refs and trees stay per-window.
-            let target_roots = self
+            let roots = self
                 .select_window_roots(&bus_name, &obj_path, title)
                 .await;
-            let mut all_nodes = Vec::new();
-            for (r_bus, r_path) in target_roots {
-                if crawl.emitted >= MAX_NODES || crawl.visited >= MAX_VISITED_NODES {
-                    break;
-                }
-                let mut sub = self
-                    .walk_node(
-                        window_id,
-                        pid,
-                        &r_bus,
-                        &r_path,
-                        0,
-                        include_bboxes,
-                        &mut crawl,
-                    )
-                    .await;
-                all_nodes.append(&mut sub);
-            }
-            all_nodes
+            let mut raw = self.fetch_nodes(roots.clone(), include_bboxes).await;
+            build_tree(&mut raw, &roots, window_id, pid, include_bboxes, &mut crawl)
         } else {
             Vec::new()
         };
@@ -320,209 +345,159 @@ impl A11yBridge {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn walk_node<'a>(
-        &'a self,
-        window_id: &'a str,
-        pid: u32,
-        bus_name: &'a str,
-        object_path: &'a str,
-        depth: usize,
-        include_bboxes: bool,
-        crawl: &'a mut CrawlState,
-    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Vec<A11yNode>> + Send + 'a>> {
-        Box::pin(async move {
-            if depth > MAX_DEPTH || crawl.emitted >= MAX_NODES || crawl.visited >= MAX_VISITED_NODES
+    /// Fetch the subtrees under `roots` breadth-first, several nodes at a time.
+    /// Stops at the depth, node and time limits, so shallow nodes always win.
+    async fn fetch_nodes(&self, roots: Vec<ObjectId>, include_bboxes: bool) -> Vec<RawNode> {
+        let deadline = tokio::time::Instant::now() + CRAWL_TIMEOUT;
+        let mut nodes: Vec<RawNode> = Vec::new();
+        let mut seen: HashSet<ObjectId> = roots.iter().cloned().collect();
+        let mut level: Vec<(Option<usize>, ObjectId)> =
+            roots.into_iter().map(|id| (None, id)).collect();
+
+        for _ in 0..=MAX_DEPTH {
+            level.truncate(MAX_VISITED_NODES.saturating_sub(nodes.len()));
+            if level.is_empty() {
+                break;
+            }
+            let mut fetched = futures_util::stream::iter(level)
+                .map(|(parent, id)| async move {
+                    let node = self.fetch_node(&id, include_bboxes);
+                    let node = tokio::time::timeout(NODE_TIMEOUT, node).await.ok().flatten();
+                    (parent, node)
+                })
+                .buffered(CRAWL_CONCURRENCY);
+            let mut next = Vec::new();
+            while let Ok(Some((parent, node))) =
+                tokio::time::timeout_at(deadline, fetched.next()).await
             {
+                let Some(node) = node else { continue };
+                let index = nodes.len();
+                for child in &node.child_ids {
+                    if seen.insert(child.clone()) {
+                        next.push((Some(index), child.clone()));
+                    }
+                }
+                if let Some(parent) = parent {
+                    nodes[parent].children.push(index);
+                }
+                nodes.push(node);
+            }
+            if tokio::time::Instant::now() >= deadline {
+                warn!(nodes = nodes.len(), "accessibility crawl hit its time limit; tree is partial");
+                break;
+            }
+            level = next;
+        }
+        nodes
+    }
+
+    /// Read one accessible. `None` if it vanished or its application went away.
+    async fn fetch_node(&self, id: &ObjectId, include_bboxes: bool) -> Option<RawNode> {
+        let proxy = proxy!(self, AccessibleProxy, id)?;
+        let (role, name, state_set, interfaces, child_count) = tokio::join!(
+            proxy.get_role(),
+            proxy.name(),
+            proxy.get_state(),
+            proxy.get_interfaces(),
+            proxy.child_count(),
+        );
+        let role = role.ok()?;
+        let state_set = state_set.unwrap_or_default();
+        let interfaces = interfaces.unwrap_or_default();
+        let child_count = child_count.map(|n| n.max(0) as usize).ok();
+
+        let states = [
+            (State::Focused, "focused"),
+            (State::Enabled, "enabled"),
+            (State::Checked, "checked"),
+            (State::Selected, "selected"),
+            (State::Editable, "editable"),
+            (State::Expanded, "expanded"),
+        ]
+        .into_iter()
+        .filter(|(state, _)| state_set.contains(*state))
+        .map(|(_, label)| label.to_string())
+        .collect();
+
+        // Query actions only when the accessible advertises org.a11y.atspi.Action
+        // (avoids ATK_IS_ACTION CRITICAL spam on GTK3 widgets).
+        let actions = async {
+            if !interfaces.contains(Interface::Action) {
                 return Vec::new();
             }
-            crawl.visited += 1;
-
-            let Ok(proxy) = AccessibleProxy::builder(&self.conn)
-                .destination(bus_name)
-                .and_then(|b| b.path(object_path))
-                .map(|b| b.cache_properties(zbus::proxy::CacheProperties::No).build())
-            else {
+            let Some(proxy) = proxy!(self, ActionProxy, id) else {
                 return Vec::new();
             };
-            let Ok(proxy) = proxy.await else {
-                return Vec::new();
-            };
-
-            let role = proxy.get_role().await.unwrap_or(Role::Invalid);
-            let name = proxy.name().await.unwrap_or_default();
-            let state_set = proxy.get_state().await.unwrap_or_default();
-            let interfaces = proxy.get_interfaces().await.unwrap_or_default();
-            let children_refs = proxy.get_children().await.unwrap_or_default();
-
-            let mut states = Vec::new();
-            for (st, label) in [
-                (State::Focused, "focused"),
-                (State::Enabled, "enabled"),
-                (State::Checked, "checked"),
-                (State::Selected, "selected"),
-                (State::Editable, "editable"),
-                (State::Expanded, "expanded"),
-            ] {
-                if state_set.contains(st) {
-                    states.push(label.to_string());
-                }
-            }
-
-            // Query actions only when the accessible advertises org.a11y.atspi.Action
-            // (avoids ATK_IS_ACTION CRITICAL spam on GTK3 widgets).
-            let actions: Vec<String> = if interfaces.contains(Interface::Action) {
-                if let Ok(act_builder) = ActionProxy::builder(&self.conn)
-                    .destination(bus_name)
-                    .and_then(|b| b.path(object_path))
-                {
-                    if let Ok(act_proxy) = act_builder
-                        .cache_properties(zbus::proxy::CacheProperties::No)
-                        .build()
-                        .await
-                    {
-                        act_proxy
-                            .get_actions()
-                            .await
-                            .unwrap_or_default()
-                            .into_iter()
-                            .map(|a| a.name)
-                            .collect()
-                    } else {
-                        Vec::new()
-                    }
-                } else {
-                    Vec::new()
-                }
-            } else {
-                Vec::new()
-            };
-
-            // Query text length (never leak password contents)
-            let value_len = if interfaces.contains(Interface::Text)
-                && matches!(
-                    role,
-                    Role::Text
-                        | Role::Entry
-                        | Role::PasswordText
-                        | Role::DocumentText
-                        | Role::SpinButton
-                ) {
-                if let Ok(tb) = TextProxy::builder(&self.conn)
-                    .destination(bus_name)
-                    .and_then(|b| b.path(object_path))
-                {
-                    if let Ok(tp) = tb
-                        .cache_properties(zbus::proxy::CacheProperties::No)
-                        .build()
-                        .await
-                    {
-                        tp.character_count().await.ok().map(|n| n.max(0) as usize)
-                    } else {
-                        None
-                    }
-                } else {
-                    None
-                }
-            } else {
-                None
-            };
-
-            // Recurse into children first
-            let mut child_nodes = Vec::new();
-            for ch in children_refs {
-                if crawl.emitted >= MAX_NODES || crawl.visited >= MAX_VISITED_NODES {
-                    break;
-                }
-                let child_bus = ch.name().map(|n| n.as_str()).unwrap_or(bus_name);
-                let mut sub = self
-                    .walk_node(
-                        window_id,
-                        pid,
-                        child_bus,
-                        ch.path().as_str(),
-                        depth + 1,
-                        include_bboxes,
-                        crawl,
-                    )
-                    .await;
-                child_nodes.append(&mut sub);
-            }
-
-            // Prune anonymous layout containers (unless they carry meaningful interactive/focus state)
-            if should_prune_layout_box(role, &name, &actions, value_len, &states) {
-                return child_nodes;
-            }
-
-            // Re-check emitted cap on unwind so ancestors never exceed MAX_NODES
-            if crawl.emitted >= MAX_NODES {
-                return child_nodes;
-            }
-
-            // Query bounding box if requested or if node is interactive
-            let bbox = if interfaces.contains(Interface::Component)
-                && (include_bboxes || !actions.is_empty() || value_len.is_some())
-            {
-                if let Ok(cb) = ComponentProxy::builder(&self.conn)
-                    .destination(bus_name)
-                    .and_then(|b| b.path(object_path))
-                {
-                    if let Ok(cp) = cb
-                        .cache_properties(zbus::proxy::CacheProperties::No)
-                        .build()
-                        .await
-                    {
-                        cp.get_extents(CoordType::Window)
-                            .await
-                            .ok()
-                            .and_then(|(x, y, w, h)| {
-                                // Filter out ATK's INT32_MIN sentinel and empty/negative extents.
-                                if x == i32::MIN || y == i32::MIN || w <= 0 || h <= 0 {
-                                    None
-                                } else {
-                                    Some(Rect {
-                                        x,
-                                        y,
-                                        width: w,
-                                        height: h,
-                                    })
-                                }
-                            })
-                    } else {
-                        None
-                    }
-                } else {
-                    None
-                }
-            } else {
-                None
-            };
-
-            crawl.emitted += 1;
-            let ref_id = crawl.alloc_ref_id(bus_name, object_path);
-            crawl.refs.insert(
-                (window_id.to_string(), ref_id.clone()),
-                ResolvedRef {
-                    window_id: window_id.to_string(),
-                    pid,
-                    bus_name: bus_name.to_string(),
-                    object_path: object_path.to_string(),
-                    bbox,
-                    actions: actions.clone(),
-                },
+            let actions = proxy.get_actions().await.unwrap_or_default();
+            actions.into_iter().map(|a| a.name).collect::<Vec<_>>()
+        };
+        // Only the length: never leak password contents.
+        let value_len = async {
+            let holds_text = matches!(
+                role,
+                Role::Text
+                    | Role::Entry
+                    | Role::PasswordText
+                    | Role::DocumentText
+                    | Role::SpinButton
             );
+            if !holds_text || !interfaces.contains(Interface::Text) {
+                return None;
+            }
+            self.char_count(id).await.map(|n| n.max(0) as usize)
+        };
+        let children = async {
+            match child_count {
+                Some(0) => Vec::new(),
+                // A spreadsheet reports billions of cells; listing them hangs the application.
+                Some(n) if n > MAX_LISTABLE_CHILDREN => Vec::new(),
+                _ => proxy.get_children().await.unwrap_or_default(),
+            }
+        };
+        let (actions, value_len, children) = tokio::join!(actions, value_len, children);
 
-            vec![A11yNode {
-                ref_id,
-                role: role_to_snake(role),
-                name,
-                states,
-                value_len,
-                bbox: if include_bboxes { bbox } else { None },
-                actions,
-                children: child_nodes,
-            }]
+        let bbox = if interfaces.contains(Interface::Component)
+            && (include_bboxes || !actions.is_empty() || value_len.is_some())
+        {
+            self.extents(id).await
+        } else {
+            None
+        };
+
+        let child_ids: Vec<ObjectId> = children
+            .iter()
+            .take(MAX_CHILDREN)
+            .map(|c| {
+                let bus = c.name().map(|n| n.to_string()).unwrap_or_else(|| id.0.clone());
+                (bus, c.path().to_string())
+            })
+            .collect();
+        let omitted_children = child_count
+            .unwrap_or(0)
+            .max(children.len())
+            .checked_sub(child_ids.len())
+            .filter(|n| *n > 0 && (child_ids.len() == MAX_CHILDREN || child_ids.is_empty()));
+
+        Some(RawNode {
+            id: id.clone(),
+            role,
+            name: name.unwrap_or_default(),
+            states,
+            value_len,
+            bbox,
+            actions,
+            omitted_children,
+            child_ids,
+            children: Vec::new(),
         })
+    }
+
+    async fn extents(&self, id: &ObjectId) -> Option<Rect> {
+        let proxy = proxy!(self, ComponentProxy, id)?;
+        let (x, y, width, height) = proxy.get_extents(CoordType::Window).await.ok()?;
+        // Filter out ATK's INT32_MIN sentinel and empty/negative extents.
+        let valid = x != i32::MIN && y != i32::MIN && width > 0 && height > 0;
+        valid.then_some(Rect { x, y, width, height })
     }
 
     /// Execute a semantic click (`Action::DoAction`) on `ref_id` within `window_id`,
@@ -540,19 +515,21 @@ impl A11yBridge {
             return Err(anyhow!("ref_id {ref_id} is behind privacy curtain"));
         }
 
+        let bbox = self.current_bbox(&resolved).await;
+
         if let Ok(builder) = ActionProxy::builder(&self.conn)
             .destination(resolved.bus_name.as_str())
             .and_then(|b| b.path(resolved.object_path.as_str()))
         {
             if let Ok(act_proxy) = builder.build().await {
                 if let Ok(actions) = act_proxy.get_actions().await {
+                    // Anything else ("select", "clipboard.copy", "window.close") would
+                    // report success without doing what a click does. "activate" on a text
+                    // field submits it, so those are clicked by position too.
                     let chosen_idx = actions
                         .iter()
-                        .position(|a| {
-                            let n = a.name.to_ascii_lowercase();
-                            n.contains("click") || n.contains("activate") || n.contains("press")
-                        })
-                        .or_else(|| if !actions.is_empty() { Some(0) } else { None });
+                        .position(|a| is_click_action(&a.name))
+                        .filter(|_| !(resolved.is_text && bbox.is_some()));
 
                     if let Some(idx) = chosen_idx {
                         if let Ok(true) = act_proxy.do_action(idx as i32).await {
@@ -564,13 +541,13 @@ impl A11yBridge {
             }
         }
 
-        if let Some(bbox) = resolved.bbox {
+        if let Some(bbox) = bbox {
             let (cx, cy) = bbox.center();
             return Ok(ClickRefOutcome::FallbackClickPos(cx, cy));
         }
 
         Err(anyhow!(
-            "ref_id {ref_id} supports no semantic action and has no bbox"
+            "ref_id {ref_id} has no click action and no position on screen"
         ))
     }
 
@@ -612,7 +589,7 @@ impl A11yBridge {
                 let done = if replace {
                     ep.set_text_contents(text).await.unwrap_or(false)
                 } else {
-                    match self.char_count(&resolved).await {
+                    match self.char_count(&(resolved.bus_name.clone(), resolved.object_path.clone())).await {
                         // Toolkits disagree on whether the length is bytes or characters,
                         // so only ASCII is unambiguous.
                         Some(end) if text.is_ascii() => ep
@@ -631,28 +608,110 @@ impl A11yBridge {
         Ok(false)
     }
 
-    async fn char_count(&self, node: &ResolvedRef) -> Option<i32> {
-        TextProxy::builder(&self.conn)
-            .destination(node.bus_name.as_str())
-            .ok()?
-            .path(node.object_path.as_str())
-            .ok()?
-            .cache_properties(zbus::proxy::CacheProperties::No)
-            .build()
-            .await
-            .ok()?
-            .character_count()
-            .await
-            .ok()
+    async fn char_count(&self, id: &ObjectId) -> Option<i32> {
+        proxy!(self, TextProxy, id)?.character_count().await.ok()
     }
 
     pub async fn ref_bbox(&self, window_id: &str, ref_id: &str) -> Option<Rect> {
-        self.ref_table
-            .read()
-            .await
-            .get(&(window_id.to_string(), ref_id.to_string()))
-            .and_then(|r| r.bbox)
+        let key = (window_id.to_string(), ref_id.to_string());
+        let resolved = self.ref_table.read().await.get(&key).cloned()?;
+        self.current_bbox(&resolved).await
     }
+
+    /// Where the element is now: it may have moved, or had no recorded position.
+    async fn current_bbox(&self, node: &ResolvedRef) -> Option<Rect> {
+        let id = (node.bus_name.clone(), node.object_path.clone());
+        self.extents(&id).await.or(node.bbox)
+    }
+}
+
+/// Prune layout boxes, cap the node count (dropping the deepest nodes first), then
+/// assign refs and nest the nodes.
+fn build_tree(
+    raw: &mut [RawNode],
+    roots: &[ObjectId],
+    window_id: &str,
+    pid: u32,
+    include_bboxes: bool,
+    crawl: &mut CrawlState,
+) -> Vec<A11yNode> {
+    let mut budget = MAX_NODES;
+    let keep: Vec<bool> = raw
+        .iter()
+        .map(|n| {
+            let keep = budget > 0
+                && (n.omitted_children.is_some()
+                    || !should_prune_layout_box(
+                        n.role, &n.name, &n.actions, n.value_len, &n.states,
+                    ));
+            budget -= keep as usize;
+            keep
+        })
+        .collect();
+
+    // Post-order, so every node's children are built (and numbered) before it.
+    let mut built: Vec<Vec<A11yNode>> = Vec::new();
+    built.resize_with(raw.len(), Vec::new);
+    let mut order = Vec::with_capacity(raw.len());
+    fn visit(raw: &[RawNode], index: usize, order: &mut Vec<usize>) {
+        for &child in &raw[index].children {
+            visit(raw, child, order);
+        }
+        order.push(index);
+    }
+    for (index, _) in raw.iter().enumerate().filter(|(_, n)| roots.contains(&n.id)) {
+        visit(raw, index, &mut order);
+    }
+
+    let mut top = Vec::new();
+    for index in order {
+        let node = &mut raw[index];
+        let children: Vec<A11yNode> = std::mem::take(&mut node.children)
+            .into_iter()
+            .flat_map(|child| std::mem::take(&mut built[child]))
+            .collect();
+        built[index] = if keep[index] {
+            crawl.emitted += 1;
+            let (bus_name, object_path) = node.id.clone();
+            let ref_id = crawl.alloc_ref_id(&bus_name, &object_path);
+            crawl.refs.insert(
+                (window_id.to_string(), ref_id.clone()),
+                ResolvedRef {
+                    window_id: window_id.to_string(),
+                    pid,
+                    bus_name,
+                    object_path,
+                    bbox: node.bbox,
+                    actions: node.actions.clone(),
+                    is_text: node.value_len.is_some(),
+                },
+            );
+            vec![A11yNode {
+                ref_id,
+                role: role_to_snake(node.role),
+                name: std::mem::take(&mut node.name),
+                states: std::mem::take(&mut node.states),
+                value_len: node.value_len,
+                bbox: node.bbox.filter(|_| include_bboxes),
+                actions: std::mem::take(&mut node.actions),
+                omitted_children: node.omitted_children,
+                children,
+            }]
+        } else {
+            children
+        };
+        if roots.contains(&node.id) {
+            top.append(&mut built[index]);
+        }
+    }
+    top
+}
+
+/// Exact names only: GTK4 also lists actions like "window.close" or "clipboard.copy".
+fn is_click_action(name: &str) -> bool {
+    ["click", "press", "activate", "toggle", "jump"]
+        .iter()
+        .any(|verb| name.eq_ignore_ascii_case(verb))
 }
 
 fn role_to_snake(role: Role) -> String {
@@ -678,6 +737,9 @@ fn should_prune_layout_box(
     value_len: Option<usize>,
     states: &[String],
 ) -> bool {
+    if role == Role::Separator {
+        return actions.is_empty();
+    }
     let is_layout_box = matches!(
         role,
         Role::Application
@@ -764,7 +826,8 @@ fn format_nodes(nodes: &[A11yNode], indent: usize, out: &mut String) {
         if !n.name.is_empty() {
             out.push_str(&format!(" \"{}\"", n.name.replace('"', "\\\"")));
         }
-        for st in &n.states {
+        // "enabled" is on nearly every node, so it says nothing worth its tokens.
+        for st in n.states.iter().filter(|st| *st != "enabled") {
             out.push(' ');
             out.push_str(st);
         }
@@ -773,6 +836,9 @@ fn format_nodes(nodes: &[A11yNode], indent: usize, out: &mut String) {
         }
         if let Some(b) = n.bbox {
             out.push_str(&format!(" bbox={},{},{},{}", b.x, b.y, b.width, b.height));
+        }
+        if let Some(n) = n.omitted_children {
+            out.push_str(&format!(" children_not_listed={n}"));
         }
         out.push('\n');
         format_nodes(&n.children, indent + 1, out);
@@ -792,6 +858,7 @@ mod tests {
             value_len: None,
             bbox,
             actions: actions.into_iter().map(String::from).collect(),
+            omitted_children: None,
             children: vec![],
         }
     }
@@ -804,6 +871,7 @@ mod tests {
             object_path: path.into(),
             bbox,
             actions: vec![],
+            is_text: false,
         }
     }
 
@@ -870,10 +938,59 @@ mod tests {
     }
 
     #[test]
+    fn build_tree_prunes_layout_and_drops_deepest_nodes_at_the_cap() {
+        let raw_node = |path: String, role, name: &str, children| RawNode {
+            id: (":1.1".into(), path),
+            role,
+            name: name.into(),
+            states: vec![],
+            value_len: None,
+            bbox: None,
+            actions: vec![],
+            omitted_children: None,
+            child_ids: vec![],
+            children,
+        };
+        // window -> [anonymous panel -> many labels, "Status"], in fetch (breadth-first) order
+        let labels = MAX_NODES + 50;
+        let mut raw = vec![
+            raw_node("/win".into(), Role::Frame, "win", vec![1, 2]),
+            raw_node("/panel".into(), Role::Panel, "", (3..3 + labels).collect()),
+            raw_node("/status".into(), Role::Label, "Status", vec![]),
+        ];
+        raw.extend((0..labels).map(|i| raw_node(format!("/l{i}"), Role::Label, "x", vec![])));
+        let mut crawl = CrawlState {
+            emitted: 0,
+            next_seq: 0,
+            existing_ids: HashMap::new(),
+            seen_ids: HashMap::new(),
+            refs: HashMap::new(),
+        };
+        let roots = [(":1.1".to_string(), "/win".to_string())];
+        let tree = build_tree(&mut raw, &roots, "w1", 1, false, &mut crawl);
+
+        assert_eq!(crawl.emitted, MAX_NODES);
+        assert_eq!(tree.len(), 1);
+        let window = &tree[0];
+        assert_eq!(window.children.len(), MAX_NODES - 1, "panel is pruned, its labels move up");
+        assert_eq!(window.children[0].ref_id, "r1", "refs follow reading order");
+        assert_eq!(window.children.last().unwrap().name, "Status", "shallow nodes survive the cap");
+    }
+
+    #[test]
+    fn only_plain_click_verbs_count_as_clicks() {
+        for name in ["click", "Click", "Press", "activate", "Toggle", "jump"] {
+            assert!(is_click_action(name), "{name}");
+        }
+        for name in ["window.close", "window.toggle-maximized", "clipboard.copy", "listitem.select"] {
+            assert!(!is_click_action(name), "{name}");
+        }
+    }
+
+    #[test]
     fn crawl_state_allocates_stable_monotonic_refs() {
         let mut c1 = CrawlState {
             emitted: 0,
-            visited: 0,
             next_seq: 0,
             existing_ids: HashMap::new(),
             seen_ids: HashMap::new(),
@@ -887,7 +1004,6 @@ mod tests {
         // Second crawl: /a vanished, /b stayed, /c appeared -> /b keeps r2, /c gets r3 (never reuses r1!)
         let mut c2 = CrawlState {
             emitted: 0,
-            visited: 0,
             next_seq: c1.next_seq,
             existing_ids: c1.seen_ids,
             seen_ids: HashMap::new(),

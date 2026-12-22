@@ -81,6 +81,8 @@ pub fn build_session_env(cfg: &SessionEnvConfig) -> BTreeMap<String, String> {
     env.insert("NO_AT_BRIDGE".into(), "0".into());
     env.insert("GSETTINGS_BACKEND".into(), "memory".into());
     env.insert("GDK_BACKEND".into(), "wayland".into());
+    // LibreOffice's Qt backend aborts when some accessibles are queried.
+    env.insert("SAL_USE_VCLPLUGIN".into(), "gtk3".into());
     env.insert("GSK_RENDERER".into(), "cairo".into());
     env
 }

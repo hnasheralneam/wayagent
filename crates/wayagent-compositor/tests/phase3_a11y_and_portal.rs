@@ -244,7 +244,8 @@ fn portal_flow(cancel: bool) {
 
     // Assert fixture app wrote the file to disk
     let start = Instant::now();
-    while !out_file.exists() {
+    // The file exists before its content does.
+    while std::fs::read(&out_file).map_or(true, |b| b.is_empty()) {
         if start.elapsed() >= Duration::from_secs(3) {
             let st = rpc(
                 &sock,
