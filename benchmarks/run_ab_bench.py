@@ -50,7 +50,8 @@ def grade_task(task: dict, out_file: str, exec_fn=None) -> tuple[bool, str]:
     if task.get("artifact"):
         from campaign import grade_artifact
         return grade_artifact(task["artifact"], out_file, exec_fn=exec_fn)
-    res = (exec_fn or ssh_run)(f"cat {out_file} 2>/dev/null || echo __MISSING__")
+    collect = task.get("collect", f"cat {out_file}")
+    res = (exec_fn or ssh_run)(f"({collect}) 2>/dev/null || echo __MISSING__")
     res.check_returncode()
     content = res.stdout.strip()
     if content == "__MISSING__":
@@ -241,7 +242,7 @@ def run_single(
                     [
                         "podman", "run", "-d", "--rm",
                         "--name", container_name,
-                        "--shm-size=256m",
+                        f"--shm-size={task.get('shm', '256m')}",
                         "-e", f"XDG_RUNTIME_DIR={rt_dir}",
                         image,
                         "--runtime-dir", rt_dir,
@@ -270,7 +271,7 @@ def run_single(
                     [
                         "podman", "run", "-d", "--rm",
                         "--name", container_name,
-                        "--shm-size=256m",
+                        f"--shm-size={task.get('shm', '256m')}",
                         "-e", f"XDG_RUNTIME_DIR={rt_dir}",
                         "--entrypoint", "/bin/sh",
                         image,
@@ -332,6 +333,9 @@ def run_single(
                 "--display", display,
             ]
             mcp_name = "computer"
+
+        if task.get("setup"):
+            exec_fn(task["setup"].replace("{out}", out_file)).check_returncode()
 
         workdir = tempfile.mkdtemp(prefix=f"oc-{run_id}-")
         try:

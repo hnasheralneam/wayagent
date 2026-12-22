@@ -1,0 +1,12 @@
+# The benchmark image plus browsers and applications for the everyday tasks.
+# Build from benchmarks/: podman build -f everyday/Containerfile -t localhost/wayagent-everyday .
+ARG BASE=localhost/wayagent-bench
+FROM ${BASE}
+USER root
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+    chromium firefox-esr epiphany-browser nautilus evince gnome-text-editor kwrite xfce4-terminal \
+    libreoffice-writer qt6-wayland \
+    && rm -rf /var/lib/apt/lists/*
+COPY --chown=wayagent:wayagent advanced.py regular_desktop_mcp.py /home/sysadmin/wayagent/benchmarks/
+COPY --chown=wayagent:wayagent everyday /home/sysadmin/wayagent/benchmarks/everyday
+USER wayagent

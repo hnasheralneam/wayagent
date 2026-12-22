@@ -32,7 +32,7 @@ TOOLS = [
     },
     {
         "name": "computer_click",
-        "description": "Move mouse to (x, y) and click a mouse button.",
+        "description": "Move mouse to (x, y) and click a mouse button. Use count 2 for a double click.",
         "inputSchema": {
             "type": "object",
             "required": ["x", "y"],
@@ -40,6 +40,21 @@ TOOLS = [
                 "x": {"type": "integer"},
                 "y": {"type": "integer"},
                 "button": {"type": "string", "enum": ["left", "middle", "right"], "default": "left"},
+                "count": {"type": "integer", "minimum": 1, "maximum": 3, "default": 1},
+            },
+        },
+    },
+    {
+        "name": "computer_scroll",
+        "description": "Move mouse to (x, y) and turn the wheel by a number of notches.",
+        "inputSchema": {
+            "type": "object",
+            "required": ["x", "y", "direction"],
+            "properties": {
+                "x": {"type": "integer"},
+                "y": {"type": "integer"},
+                "direction": {"type": "string", "enum": ["up", "down", "left", "right"]},
+                "notches": {"type": "integer", "minimum": 1, "maximum": 50, "default": 3},
             },
         },
     },
@@ -136,17 +151,32 @@ def call_tool(name: str, args: dict, display: str, procs: list) -> dict:
         y = int(args["y"])
         btn_map = {"left": "1", "middle": "2", "right": "3"}
         btn = btn_map.get(args.get("button", "left"), "1")
-        subprocess.run(["xdotool", "mousemove", "--sync", str(x), str(y), "click", btn], env=env, check=True, timeout=10)
+        count = min(max(int(args.get("count", 1)), 1), 3)
+        # Not `mousemove --sync`: it waits for the pointer to move, so it hangs when it is already there.
+        subprocess.run(
+            ["xdotool", "mousemove", str(x), str(y), "click", "--repeat", str(count), "--delay", "60", btn],
+            env=env, check=True, timeout=10,
+        )
         return {"isError": False, "content": [{"type": "text", "text": f"clicked ({x},{y})"}]}
+
+    if name == "computer_scroll":
+        x, y = int(args["x"]), int(args["y"])
+        notches = min(max(int(args.get("notches", 3)), 1), 50)
+        btn = {"up": "4", "down": "5", "left": "6", "right": "7"}[args["direction"]]
+        subprocess.run(
+            ["xdotool", "mousemove", str(x), str(y), "click", "--repeat", str(notches), "--delay", "15", btn],
+            env=env, check=True, timeout=10,
+        )
+        return {"isError": False, "content": [{"type": "text", "text": f"scrolled {args['direction']} {notches}"}]}
 
     if name == "computer_drag":
         x1, y1, x2, y2 = int(args["x1"]), int(args["y1"]), int(args["x2"]), int(args["y2"])
-        subprocess.run(
-            ["xdotool", "mousemove", "--sync", str(x1), str(y1), "mousedown", "1", "mousemove", "--sync", str(x2), str(y2), "mouseup", "1"],
-            env=env,
-            check=True,
-            timeout=10,
-        )
+        steps = 10
+        path = [(x1 + (x2 - x1) * i // steps, y1 + (y2 - y1) * i // steps) for i in range(1, steps + 1)]
+        cmd = ["xdotool", "mousemove", str(x1), str(y1), "mousedown", "1", "sleep", "0.05"]
+        for x, y in path:
+            cmd += ["mousemove", str(x), str(y), "sleep", "0.02"]
+        subprocess.run([*cmd, "sleep", "0.05", "mouseup", "1"], env=env, check=True, timeout=10)
         return {"isError": False, "content": [{"type": "text", "text": f"dragged ({x1},{y1})->({x2},{y2})"}]}
 
     if name == "computer_type":

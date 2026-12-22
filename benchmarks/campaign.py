@@ -12,6 +12,7 @@ import zipfile
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
+import everyday
 from advanced import cases
 from run_ab_bench import run_single, ssh_run
 
@@ -127,9 +128,9 @@ def grade_artifact(kind, path, exec_fn=None):
     return ok, "verified" if ok else "missing or invalid artifact"
 
 
-def matrix(routes):
+def matrix(routes, items=None):
     for rep in range(1, 4):
-        for i, t in enumerate(tasks()):
+        for i, t in enumerate(items or tasks()):
             for model, mode in sorted(routes.items(), key=lambda x: x[1]):
                 if mode == "paired":
                     backends = ["wayagent", "regular"][:: 1 if (i + rep) % 2 else -1]
@@ -180,6 +181,7 @@ def main():
     parser.add_argument("--log", type=Path, default=LOG)
     parser.add_argument("--limit", type=int, default=0)
     parser.add_argument("--models", nargs="+", default=None)
+    parser.add_argument("--suite", choices=("core", "everyday"), default="core")
     parser.add_argument("--tasks", nargs="+", default=None)
     parser.add_argument(
         "--limit-scale",
@@ -190,6 +192,7 @@ def main():
     parser.add_argument("--report", action="store_true", help="rebuild the public results afterwards")
     args = parser.parse_args()
 
+    items = tasks() if args.suite == "core" else list(everyday.tasks())
     routes = json.loads((ROOT / "routes.json").read_text())
     if args.models:
         routes = {m: v for m, v in routes.items() if m in args.models}
@@ -207,7 +210,7 @@ def main():
             f"set -e; cd {REMOTE}; "
             "for cmd in Xvfb openbox scrot xdotool mousepad libreoffice inkscape; do command -v $cmd >/dev/null; done; "
             "python3 -c 'import gi._gi_cairo'; "
-            "sha256sum advanced.py ../target/debug/wayagentd ../target/debug/wayagent-mcp"
+            "sha256sum advanced.py regular_desktop_mcp.py ../target/debug/wayagentd ../target/debug/wayagent-mcp"
         )
         if args.mode == "podman":
             check = subprocess.run(
@@ -224,14 +227,16 @@ def main():
             == hashlib.sha256((ROOT / "advanced.py").read_bytes()).hexdigest()
         )
         version = hashlib.sha256(
-            check.stdout.encode() + (ROOT / "tasks_ab.json").read_bytes()
+            check.stdout.encode()
+            + (ROOT / "tasks_ab.json").read_bytes()
+            + (everyday.fingerprint() if args.suite == "everyday" else b"")
         ).hexdigest()[:16]
         if any(r["version"] != version for r in old):
             raise RuntimeError("Archive previous campaign before changing fixtures")
 
         def execute(job):
             t, meta = job
-            limit = (240 if t["category"] == "Long horizon" else 90) * args.limit_scale
+            limit = (240 if t["category"] in ("Long horizon", "Everyday") else 90) * args.limit_scale
             print(meta, flush=True)
             try:
                 row = run_single(
@@ -257,7 +262,7 @@ def main():
 
         pending = [
             (t, meta)
-            for t, meta in matrix(routes)
+            for t, meta in matrix(routes, items)
             if key(meta) not in done and (not args.tasks or meta["task_id"] in args.tasks)
         ]
         if args.limit > 0:
