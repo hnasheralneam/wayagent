@@ -1299,6 +1299,14 @@ impl Batch<'_> {
                         Ok(ClickRefOutcome::FallbackClickPos(x, y)) => {
                             self.pending.push((Action::ClickPos { x, y, button }, true));
                         }
+                        Ok(ClickRefOutcome::PickOption(steps)) => {
+                            self.let_click_land().await?;
+                            let arrow = if steps < 0 { "Up" } else { "Down" };
+                            for _ in 0..steps.abs() {
+                                self.pending.push((press(arrow, vec![]), false));
+                            }
+                            self.pending.push((press("Return", vec![]), true));
+                        }
                         Ok(ClickRefOutcome::PressShortcut(key, modifiers)) => {
                             self.let_click_land().await?;
                             self.pending.push((press(&key, modifiers), true));
@@ -1400,7 +1408,16 @@ impl Batch<'_> {
             self.pending
                 .push((press("End", vec![wayagent_proto::Modifier::Ctrl]), false));
         }
-        self.type_into_focus(text, replace, submit).await
+        self.type_into_focus(text.clone(), replace, false).await?;
+        if !crate::input::can_type_by_key(&text) || text.len() > MAX_KEYED_TEXT {
+            if let Some(rest) = a11y.missing_after_paste(self.window_id, ref_id, &text).await {
+                self.type_by_key(&rest).await?;
+            }
+        }
+        if submit {
+            self.pending.push((press("Return", vec![]), false));
+        }
+        Ok(())
     }
 
     /// Type through the compositor, with key presses where possible: they arrive in order

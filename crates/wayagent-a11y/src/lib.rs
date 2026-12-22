@@ -34,7 +34,8 @@ const MAX_TERMINAL_CHARS: usize = 2000;
 const MAX_WHOLE_PAGE_NODES: usize = 400;
 const LONG_PAGE_NOTE: &str = "[long page: only what is on screen is listed. Scroll to see the rest]\n";
 /// How long applications take to scroll an element into view.
-const SCROLL_DELAY: Duration = Duration::from_millis(250);
+const SCROLL_DELAY: Duration = Duration::from_millis(150);
+const SCROLL_CHECKS: usize = 10;
 /// More indistinguishable siblings than this are counted instead of listed.
 const MAX_BLANK_ITEMS: usize = 12;
 const MAX_LISTABLE_CHILDREN: usize = 10_000;
@@ -152,6 +153,8 @@ pub enum ClickRefOutcome {
     FallbackClickPos(i32, i32),
     /// Press this shortcut of the item instead.
     PressShortcut(String, Vec<Modifier>),
+    /// Move this far down (or up) an open list, then confirm.
+    PickOption(i32),
 }
 
 #[derive(Clone)]
@@ -426,6 +429,7 @@ impl A11yBridge {
         let mut level: Vec<(Option<usize>, bool, ObjectId)> =
             roots.into_iter().map(|id| (None, false, id)).collect();
 
+        let mut listed_of_page = 0;
         for _ in 0..=MAX_DEPTH {
             level.truncate(MAX_VISITED_NODES.saturating_sub(nodes.len()));
             if level.is_empty() {
@@ -470,8 +474,9 @@ impl A11yBridge {
                     node.omitted_children = Some(node.child_ids.len());
                     node.child_ids.clear();
                 }
-                // Keep room for what is on screen.
-                if node.web && !node.showing && nodes.len() > MAX_VISITED_NODES / 2 {
+                // The rest of a long page will not be listed, and asking for it takes long.
+                listed_of_page += usize::from(node.web && !is_layout_box(&node));
+                if node.web && !node.showing && listed_of_page > MAX_WHOLE_PAGE_NODES {
                     node.child_ids.clear();
                 }
                 for child in &node.child_ids {
@@ -723,6 +728,11 @@ impl A11yBridge {
         }
 
         let bbox = self.visible_bbox(&resolved).await;
+        if self.is_embedded(&resolved.bus_name).await {
+            if let Some(outcome) = self.embedded_click(&resolved, bbox).await {
+                return Ok(outcome);
+            }
+        }
         if self.is_gtk3(&resolved).await {
             if let Some(outcome) = self.gtk3_click(&resolved, bbox).await {
                 return Ok(outcome);
@@ -746,7 +756,9 @@ impl A11yBridge {
                     .filter(|_| !(resolved.is_text && bbox.is_some()));
 
                 if let Some(idx) = chosen_idx {
-                    if let Ok(true) = act_proxy.do_action(idx as i32).await {
+                    // An application may answer only once the dialog it opened is closed.
+                    let done = tokio::time::timeout(NODE_TIMEOUT, act_proxy.do_action(idx as i32)).await;
+                    if matches!(done, Ok(Ok(true)) | Err(_)) {
                         debug!(%ref_id, idx, "executed semantic AT-SPI2 DoAction");
                         return Ok(ClickRefOutcome::ExecutedSemantically);
                     }
@@ -764,6 +776,44 @@ impl A11yBridge {
         Err(anyhow!(
             "ref_id {ref_id} has no click action and no position on screen"
         ))
+    }
+
+    async fn is_embedded(&self, bus_name: &str) -> bool {
+        self.embedded_origins.read().await.contains_key(bus_name)
+    }
+
+    /// WebKitGTK shows text and choices made through accessibility without telling the page,
+    /// and stops answering while the page shows a dialog. Use real input, except for links:
+    /// the middle of one that wraps can be outside it.
+    async fn embedded_click(&self, resolved: &ResolvedRef, bbox: Option<Rect>) -> Option<ClickRefOutcome> {
+        let id = (resolved.bus_name.clone(), resolved.object_path.clone());
+        let proxy = proxy!(self, AccessibleProxy, id)?;
+        let role = proxy.get_role().await.ok()?;
+        if role == Role::Link {
+            return None;
+        }
+        if role == Role::MenuItem {
+            if let Some(steps) = self.steps_to_option(&id, &proxy).await {
+                return Some(ClickRefOutcome::PickOption(steps));
+            }
+        }
+        let (x, y) = bbox?.center();
+        Some(ClickRefOutcome::FallbackClickPos(x, y))
+    }
+
+    /// How far below the selected option of its list this one is.
+    async fn steps_to_option(&self, id: &ObjectId, option: &AccessibleProxy<'_>) -> Option<i32> {
+        let parent = option.parent().await.ok()?;
+        let parent = (parent.name_as_str()?.to_string(), parent.path_as_str().to_string());
+        let options = children_of(&proxy!(self, AccessibleProxy, &parent)?).await;
+        let target = options.iter().position(|o| o.1 == id.1)?;
+        for (index, option) in options.iter().enumerate() {
+            let states = proxy!(self, AccessibleProxy, option)?.get_state().await.ok()?;
+            if states.contains(State::Selected) {
+                return Some(target as i32 - index as i32);
+            }
+        }
+        None
     }
 
     async fn is_gtk3(&self, resolved: &ResolvedRef) -> bool {
@@ -842,6 +892,9 @@ impl A11yBridge {
 
         if self.is_pid_locked(resolved.pid).await {
             return Err(anyhow!("ref_id {ref_id} is behind privacy curtain"));
+        }
+        if self.is_embedded(&resolved.bus_name).await {
+            return Ok(false);
         }
 
         if let Ok(cb) = ComponentProxy::builder(&self.conn)
@@ -963,8 +1016,33 @@ impl A11yBridge {
         if !scrolled {
             return Some(bbox);
         }
-        tokio::time::sleep(SCROLL_DELAY).await;
-        self.current_bbox(node).await
+        // Pages may scroll smoothly. Wait until the element is there and has stopped.
+        let mut last = Some(bbox);
+        for _ in 0..SCROLL_CHECKS {
+            tokio::time::sleep(SCROLL_DELAY).await;
+            let now = self.current_bbox(node).await;
+            let arrived = now.map(|b| b.center()).is_some_and(|(x, y)| {
+                (0..width).contains(&x) && (0..height).contains(&y)
+            });
+            if arrived && now == last {
+                break;
+            }
+            last = now;
+        }
+        last
+    }
+
+    /// WebKitGTK drops the last character of pasted text. Returns what is missing.
+    pub async fn missing_after_paste(&self, window_id: &str, ref_id: &str, text: &str) -> Option<String> {
+        let key = (window_id.to_string(), ref_id.to_string());
+        let node = self.ref_table.read().await.get(&key).cloned()?;
+        if self.is_pid_locked(node.pid).await || !self.is_embedded(&node.bus_name).await {
+            return None;
+        }
+        let last = text.chars().last()?;
+        let contents = self.contents(&(node.bus_name, node.object_path)).await?.1?;
+        let cut = &text[..text.len() - last.len_utf8()];
+        (!contents.contains(text) && contents.ends_with(cut)).then(|| last.to_string())
     }
 
     async fn current_bbox(&self, node: &ResolvedRef) -> Option<Rect> {
