@@ -1217,8 +1217,8 @@ async fn finish_takeover(ctx: &Arc<IpcContext>, session_id: &str, reason: &str) 
 /// GTK4 buttons play a 250 ms press animation before a semantic click takes effect.
 const SEMANTIC_CLICK_DELAY: Duration = Duration::from_millis(300);
 
-/// Calc needed about 100 ms.
-const CLICK_TO_KEY_DELAY: Duration = Duration::from_millis(250);
+/// Calc occasionally needed more than 200 ms.
+const CLICK_TO_KEY_DELAY: Duration = Duration::from_millis(500);
 
 /// Leaves a portal request time to arrive first.
 const OWN_DIALOG_POLL: Duration = Duration::from_millis(1000);
@@ -1299,7 +1299,6 @@ impl Batch<'_> {
     async fn let_click_land(&mut self) -> Result<(), WireError> {
         if matches!(self.pending.last(), Some((Action::ClickPos { .. }, _))) {
             self.flush().await?;
-            self.keys_from = Some(tokio::time::Instant::now() + CLICK_TO_KEY_DELAY);
         }
         if let Some(ready) = self.keys_from.take() {
             tokio::time::sleep_until(ready).await;
@@ -1427,6 +1426,7 @@ impl Batch<'_> {
             return Ok(());
         }
         self.click_done = false;
+        let ends_with_click = matches!(self.pending.last(), Some((Action::ClickPos { .. }, _)));
         let (steps, completes): (Vec<_>, Vec<_>) = self.pending.drain(..).unzip();
         let count = |n: usize| completes[..n].iter().filter(|c| **c).count();
         match send_batch_chunk(self.ctx, self.rev, self.window_id, steps).await {
@@ -1434,6 +1434,9 @@ impl Batch<'_> {
                 self.rev = rev;
                 self.executed += count(ran);
                 self.dirty = dirty;
+                if ends_with_click {
+                    self.keys_from = Some(tokio::time::Instant::now() + CLICK_TO_KEY_DELAY);
+                }
                 Ok(())
             }
             Err(e) => {
