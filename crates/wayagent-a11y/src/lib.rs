@@ -24,6 +24,7 @@ const MAX_VISITED_NODES: usize = 4000;
 const MAX_CHILDREN: usize = 500;
 /// Longest text field contents shown to agents, in characters.
 const MAX_VALUE_CHARS: usize = 200;
+const MAX_ACTIONS: i32 = 10;
 const MAX_TOOLTIP_CHARS: usize = 100;
 /// Longest plain text of a web page element, in characters.
 const MAX_TEXT_CHARS: usize = 400;
@@ -96,6 +97,8 @@ struct RawNode {
     scrolls: bool,
     /// Part of a web page.
     web: bool,
+    /// Outer container of content from another process, taken to be showing.
+    embedded: bool,
     bbox: Option<Rect>,
     actions: Vec<String>,
     omitted_children: Option<usize>,
@@ -161,6 +164,8 @@ pub struct A11yBridge {
     last_hashes: Arc<RwLock<HashMap<String, String>>>,
     /// Serializes crawls of one window so concurrent callers cannot hand out clashing refs.
     crawl_locks: Arc<Mutex<HashMap<String, Arc<Mutex<()>>>>>,
+    /// Where the window shows the content of processes that draw into it, by bus name.
+    embedded_origins: Arc<RwLock<HashMap<String, (i32, i32)>>>,
 }
 
 impl A11yBridge {
@@ -179,6 +184,7 @@ impl A11yBridge {
             next_ref_seq: Arc::new(RwLock::new(HashMap::new())),
             last_hashes: Arc::new(RwLock::new(HashMap::new())),
             crawl_locks: Arc::default(),
+            embedded_origins: Arc::default(),
         })
     }
 
@@ -416,8 +422,9 @@ impl A11yBridge {
         let deadline = tokio::time::Instant::now() + CRAWL_TIMEOUT;
         let mut nodes: Vec<RawNode> = Vec::new();
         let mut seen: HashSet<ObjectId> = roots.iter().cloned().collect();
-        let mut level: Vec<(Option<usize>, ObjectId)> =
-            roots.into_iter().map(|id| (None, id)).collect();
+        // Parent, whether another process than the parent's draws it, and address.
+        let mut level: Vec<(Option<usize>, bool, ObjectId)> =
+            roots.into_iter().map(|id| (None, false, id)).collect();
 
         for _ in 0..=MAX_DEPTH {
             level.truncate(MAX_VISITED_NODES.saturating_sub(nodes.len()));
@@ -425,8 +432,8 @@ impl A11yBridge {
                 break;
             }
             let mut fetched = futures_util::stream::iter(level)
-                .map(|(parent, id)| async move {
-                    let node = self.fetch_node(&id, include_bboxes);
+                .map(|(parent, crosses, id)| async move {
+                    let node = self.fetch_node(&id, crosses, include_bboxes);
                     let node = tokio::time::timeout(NODE_TIMEOUT, node).await.ok().flatten();
                     (parent, node)
                 })
@@ -440,6 +447,15 @@ impl A11yBridge {
                 // Submenus of closed menus can be most of an application's tree and push
                 // its visible controls over the node limit. They appear once opened.
                 let parent_node = parent.map(|p: usize| &nodes[p]);
+                if let Some(p) = parent_node {
+                    let crosses = node.id.0 != p.id.0;
+                    if crosses && p.showing {
+                        self.locate_embedded(&mut node, p).await;
+                    }
+                    // The outer containers of a WebKit page do not say that they are showing.
+                    node.embedded = p.showing && !node.showing && (crosses || p.embedded);
+                    node.showing |= node.embedded;
+                }
                 let in_menu = parent_node.is_some_and(|p| p.role == Role::Menu);
                 // A showing scroll area makes its whole content worth listing.
                 node.web = parent_node.is_some_and(|p| p.web)
@@ -460,7 +476,7 @@ impl A11yBridge {
                 }
                 for child in &node.child_ids {
                     if seen.insert(child.clone()) {
-                        next.push((Some(index), child.clone()));
+                        next.push((Some(index), child.0 != node.id.0, child.clone()));
                     }
                 }
                 if let Some(parent) = parent {
@@ -477,8 +493,46 @@ impl A11yBridge {
         nodes
     }
 
+    /// A page drawn by another process gives positions relative to itself. Remember where
+    /// the application shows it, for [`Self::extents`].
+    async fn locate_embedded(&self, node: &mut RawNode, parent: &RawNode) {
+        let (Some(at), Some(own)) =
+            (self.extents(&parent.id).await, self.reported_extents(&node.id).await)
+        else {
+            return;
+        };
+        let origin = (at.x - own.x, at.y - own.y);
+        self.embedded_origins.write().await.insert(node.id.0.clone(), origin);
+        node.bbox = node.bbox.and(Some(Rect { x: at.x, y: at.y, ..own }));
+    }
+
+    /// WebKitGTK never answers a request for the whole list, but does name single actions.
+    async fn action_names(&self, id: &ObjectId, crosses: bool) -> Vec<String> {
+        let Some(proxy) = proxy!(self, ActionProxy, id) else {
+            return Vec::new();
+        };
+        if !crosses && !self.embedded_origins.read().await.contains_key(&id.0) {
+            let actions = proxy.get_actions().await.unwrap_or_default();
+            return actions.into_iter().map(|a| a.name).collect();
+        }
+        let mut names = Vec::new();
+        for index in 0..proxy.n_actions().await.unwrap_or(0).min(MAX_ACTIONS) {
+            names.push(proxy.get_name(index).await.unwrap_or_default());
+        }
+        // Text that does nothing when clicked has one action without a name.
+        if names.iter().all(|n| n.is_empty()) {
+            names.clear();
+        }
+        names
+    }
+
     /// Read one accessible. `None` if it vanished or its application went away.
-    async fn fetch_node(&self, id: &ObjectId, include_bboxes: bool) -> Option<RawNode> {
+    async fn fetch_node(
+        &self,
+        id: &ObjectId,
+        crosses: bool,
+        include_bboxes: bool,
+    ) -> Option<RawNode> {
         let proxy = proxy!(self, AccessibleProxy, id)?;
         let (role, name, state_set, interfaces, child_count) = tokio::join!(
             proxy.get_role(),
@@ -518,11 +572,7 @@ impl A11yBridge {
             if !interfaces.contains(Interface::Action) {
                 return Vec::new();
             }
-            let Some(proxy) = proxy!(self, ActionProxy, id) else {
-                return Vec::new();
-            };
-            let actions = proxy.get_actions().await.unwrap_or_default();
-            actions.into_iter().map(|a| a.name).collect::<Vec<_>>()
+            self.action_names(id, crosses).await
         };
         // Firefox and WebKit give the text of paragraphs, list items and plain boxes only here.
         // Links and controls inside it are separate nodes, marked by U+FFFC.
@@ -634,6 +684,7 @@ impl A11yBridge {
             showing,
             scrolls: false,
             web: false,
+            embedded: false,
             bbox,
             actions,
             omitted_children,
@@ -643,6 +694,12 @@ impl A11yBridge {
     }
 
     async fn extents(&self, id: &ObjectId) -> Option<Rect> {
+        let rect = self.reported_extents(id).await?;
+        let (dx, dy) = self.embedded_origins.read().await.get(&id.0).copied().unwrap_or_default();
+        Some(Rect { x: rect.x + dx, y: rect.y + dy, ..rect })
+    }
+
+    async fn reported_extents(&self, id: &ObjectId) -> Option<Rect> {
         let proxy = proxy!(self, ComponentProxy, id)?;
         let (x, y, width, height) = proxy.get_extents(CoordType::Window).await.ok()?;
         // Filter out ATK's INT32_MIN sentinel and empty/negative extents.
@@ -677,20 +734,21 @@ impl A11yBridge {
             .and_then(|b| b.path(resolved.object_path.as_str()))
         {
             if let Ok(act_proxy) = builder.build().await {
-                if let Ok(actions) = act_proxy.get_actions().await {
-                    // Anything else ("select", "clipboard.copy", "window.close") would
-                    // report success without doing what a click does. "activate" on a text
-                    // field submits it, so those are clicked by position too.
-                    let chosen_idx = actions
-                        .iter()
-                        .position(|a| is_click_action(&a.name))
-                        .filter(|_| !(resolved.is_text && bbox.is_some()));
+                let id = (resolved.bus_name.clone(), resolved.object_path.clone());
+                // Anything else ("select", "clipboard.copy", "window.close") would
+                // report success without doing what a click does. "activate" on a text
+                // field submits it, so those are clicked by position too.
+                let chosen_idx = self
+                    .action_names(&id, false)
+                    .await
+                    .iter()
+                    .position(|name| is_click_action(name))
+                    .filter(|_| !(resolved.is_text && bbox.is_some()));
 
-                    if let Some(idx) = chosen_idx {
-                        if let Ok(true) = act_proxy.do_action(idx as i32).await {
-                            debug!(%ref_id, idx, "executed semantic AT-SPI2 DoAction");
-                            return Ok(ClickRefOutcome::ExecutedSemantically);
-                        }
+                if let Some(idx) = chosen_idx {
+                    if let Ok(true) = act_proxy.do_action(idx as i32).await {
+                        debug!(%ref_id, idx, "executed semantic AT-SPI2 DoAction");
+                        return Ok(ClickRefOutcome::ExecutedSemantically);
                     }
                 }
             }
@@ -1472,6 +1530,7 @@ mod tests {
             showing: true,
             scrolls: false,
             web: false,
+            embedded: false,
             bbox: None,
             actions: vec![],
             omitted_children: None,
@@ -1502,6 +1561,7 @@ mod tests {
             showing: true,
             scrolls: false,
             web: false,
+            embedded: false,
             bbox: None,
             actions: vec![],
             omitted_children: None,
@@ -1582,6 +1642,7 @@ mod tests {
             showing,
             scrolls: true,
             web: true,
+            embedded: false,
             bbox: None,
             actions: vec![],
             omitted_children: None,
@@ -1615,6 +1676,7 @@ mod tests {
             showing: true,
             scrolls: false,
             web: false,
+            embedded: false,
             bbox: None,
             actions: vec![],
             omitted_children: None,
