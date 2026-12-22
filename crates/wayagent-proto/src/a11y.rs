@@ -43,6 +43,9 @@ pub struct A11yNode {
     pub states: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub value_len: Option<usize>,
+    /// Start of a text field's contents. Never set for password fields.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bbox: Option<Rect>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

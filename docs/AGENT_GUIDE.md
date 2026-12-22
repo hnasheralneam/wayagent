@@ -34,7 +34,7 @@ Follow this exact loop for 95% of desktop tasks:
 5. Verify outcome via desktop_state (or return DONE).
 ```
 
-**No portal request in step 4?** If it returns `matched: false`, the app draws its own dialog (Mousepad, LibreOffice): call `desktop_state`, find the new window (often containing a `file_chooser`), set its name field to the absolute path with `replace: true` and click its Save/Open button.
+**No portal request in step 4?** If it returns `matched: false` (it returns early, with the dialog as a `window_opened` event, when the app shows its own), the app draws its own dialog (Mousepad, LibreOffice): call `desktop_state`, find the new window (often containing a `file_chooser`), set its name field to the absolute path with `replace: true` and click its Save/Open button.
 
 ---
 
@@ -76,7 +76,7 @@ Modifiers: `"ctrl"`, `"alt"`, `"shift"`, `"super"`. Common keysyms: `"Return"`, 
 { "op": "scroll", "x": 400, "y": 300, "dx": 0.0, "dy": 120.0 }
 { "op": "wait_ms", "ms": 250 }
 ```
-*(Note: `wait_ms` is capped at `2000` ms. For longer waits, use `desktop_wait`.)*
+*(Note: `wait_ms` is capped at `10000` ms. For longer waits, use `desktop_wait`.)*
 
 ---
 
@@ -99,7 +99,7 @@ wayagent ctl wait '{"condition":{"condition":"portal_request"}}'
 
 > **Good to know**: `desktop_wait(portal_request)` immediately returns any already-pending portal request even if the app triggered the file dialog *before* you called `desktop_wait`. You will not miss a portal request due to turn latency.
 
-`tree_changed` watches the window itself, so there is no need to poll `desktop_state` meanwhile. Pass `since_rev` to also match a change that already happened. `window_opened` matches windows that are still open.
+`tree_changed` watches the window itself, so there is no need to poll `desktop_state` meanwhile. Pass `since_rev` to also match a change that already happened. `window_opened` matches windows that are still open; `app_id` may be part of the app id or title, or the name of the program.
 
 ---
 
@@ -120,8 +120,14 @@ wayagent ctl wait '{"condition":{"condition":"portal_request"}}'
 ### Tabs & Multi-View UIs
 - When switching tabs (e.g., `GtkNotebook`), click the tab ref first, then call `desktop_state` again — newly revealed controls get fresh `ref_id`s and updated `bbox` coordinates.
 
+### Field contents
+- Text fields show up to 200 characters as `value="..."`. A longer field also has `value_len`. Password fields show only `value_len`; their contents are never read.
+
+### Windows blocked by a dialog
+- `desktop_state` lists every open window, even when you ask for one `window_id`. A window with `parent_window_id` is usually a dialog that blocks its parent: deal with it first, or input to the parent is ignored.
+
 ### `children_not_listed=N`
-- The element has too many children to list, such as the cells of a spreadsheet. Use the keyboard (type, `Tab`, `Return`, arrows) or a snapshot with `click_pos`.
+- The element has too many children to list, such as the cells of a spreadsheet, or is a submenu of a closed menu (open the menu to list it). Use the keyboard (type, `Tab`, `Return`, arrows) or a snapshot with `click_pos`.
 
 ### Pure Canvas / Zero-Accessibility Apps (`a11y_node_count < 3`)
 - If `desktop_state` returns `< 3` nodes (OpenGL, Vulkan, games, raw `GtkDrawingArea`), call:

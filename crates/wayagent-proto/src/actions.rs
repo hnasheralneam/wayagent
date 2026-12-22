@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::ProtocolError;
 
-pub const MAX_WAIT_MS: u64 = 2000;
+pub const MAX_WAIT_MS: u64 = 10_000;
 pub const MAX_BATCH_ACTIONS: usize = 256;
 pub const MAX_BATCH_WAIT_MS: u64 = 30_000;
 pub const MAX_SETTLE_WAIT_MS: u64 = 30_000;

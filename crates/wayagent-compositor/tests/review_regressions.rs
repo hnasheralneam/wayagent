@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use wayagent_proto::framing::memfd_ipc;
 use wayagent_proto::{
     encode_frame, A11yNode, A11yTree, Action, ClientMessage, ErrorCode, MouseButton,
-    ServerResponse, SnapshotRegion, WaitCondition, WindowInfo,
+    ServerEvent, ServerResponse, SnapshotRegion, WaitCondition, WindowInfo,
 };
 
 struct Daemon {
@@ -37,10 +37,7 @@ impl Daemon {
         let mut daemon = Self { child, dir, app_pid: 0 };
         poll("ipc socket", || daemon.dir.join("wayagent.sock").exists().then_some(()));
 
-        let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../tests/fixtures/gtk4-fixture/target/debug/gtk4-fixture");
-        assert!(fixture.exists(), "build the gtk4-fixture first");
-        let mut cmd = vec![fixture.to_string_lossy().into_owned()];
+        let mut cmd = vec![fixture_path()];
         cmd.extend(fixture_args.iter().map(|a| a.to_string()));
         match daemon.call(ClientMessage::LaunchApp { cmd, env: Default::default() }) {
             ServerResponse::AppLaunched { pid } => daemon.app_pid = pid,
@@ -161,6 +158,13 @@ impl Drop for Daemon {
         wayagent_launcher::terminate_child_gracefully(&mut self.child, Duration::from_secs(5));
         let _ = std::fs::remove_dir_all(&self.dir);
     }
+}
+
+fn fixture_path() -> String {
+    let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/fixtures/gtk4-fixture/target/debug/gtk4-fixture");
+    assert!(fixture.exists(), "build the gtk4-fixture first");
+    fixture.to_string_lossy().into_owned()
 }
 
 fn poll<T>(what: &str, mut f: impl FnMut() -> Option<T>) -> T {
@@ -302,6 +306,76 @@ fn window_opened_ignores_windows_that_have_closed() {
     assert!(!d.wait(opened(), 500), "matched a closed window");
 }
 
+/// Agents name the program they launched, which need not be part of the app id.
+#[test]
+fn window_opened_accepts_the_program_name_and_title() {
+    let d = Daemon::start("named", &[]);
+    for name in ["gtk4-fixture", "ORG.wayagent", "wayagent-fixture"] {
+        assert!(d.wait(WaitCondition::WindowOpened { app_id: Some(name.into()) }, 1000), "{name}");
+    }
+    assert!(!d.wait(WaitCondition::WindowOpened { app_id: Some("firefox".into()) }, 500));
+}
+
+#[test]
+fn portal_wait_ends_when_the_application_shows_its_own_file_dialog() {
+    let d = Daemon::start("own-dialog", &["--file-dialog"]);
+    let started = std::time::Instant::now();
+    let wait = ClientMessage::WaitFor { condition: WaitCondition::PortalRequest, timeout_ms: 20_000 };
+    match d.call(wait) {
+        ServerResponse::WaitResult { matched: false, event: Some(ServerEvent::WindowOpened { title, .. }) } => {
+            assert_eq!(title, "Own Save Dialog")
+        }
+        other => panic!("expected the dialog's window, got {other:?}"),
+    }
+    assert!(started.elapsed() < Duration::from_secs(12), "{:?}", started.elapsed());
+}
+
+/// GTK3 stops answering accessibility requests when an accessibility action opens a
+/// blocking dialog. Needs Python with GTK3.
+#[test]
+fn gtk3_dialogs_opened_by_ref_do_not_block_the_tree() {
+    let d = Daemon::start("gtk3", &[]);
+    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fixtures/gtk3_dialogs.py");
+    let cmd = vec!["/usr/bin/python3".into(), script.into()];
+    d.call(ClientMessage::LaunchApp { cmd, env: Default::default() });
+    let window = |title: &str| {
+        poll(title, || d.state().2.into_iter().find(|t| t.title == title && t.node_count > 1))
+    };
+    fn find(nodes: &[A11yNode], name: &str) -> Option<A11yNode> {
+        nodes.iter().find_map(|n| (n.name == name).then(|| n.clone()).or_else(|| find(&n.children, name)))
+    }
+    let click_in = |title: &str, name: &str| {
+        let tree = window(title);
+        let node = find(&tree.nodes, name).unwrap_or_else(|| panic!("no {name} in {}", tree.compact_text));
+        let (window_id, expected_rev) = (tree.window_id, d.stable_rev());
+        match d.call(ClientMessage::ExecuteBatch {
+            window_id,
+            expected_rev,
+            actions: vec![click_ref(&node)],
+            wait_settle_ms: Some(300),
+            return_dirty_crop: false,
+        }) {
+            ServerResponse::BatchResult { .. } => {}
+            other => panic!("clicking {name}: {other:?}"),
+        }
+    };
+    for (control, dialog) in [("Blocking Button", "From Button"), ("Shortcut Item", "From Shortcut Item")] {
+        click_in("gtk3-dialogs", control);
+        // `window` only returns once the dialog's own controls can be read.
+        let started = Instant::now();
+        click_in(dialog, "OK");
+        assert!(started.elapsed() < Duration::from_secs(4), "{control}: {:?}", started.elapsed());
+        poll("dialog to close", || d.state().1.iter().all(|w| w.title != dialog).then_some(()));
+    }
+
+    // No shortcut: the application does stop answering, but reading the state must not hang.
+    click_in("gtk3-dialogs", "Plain Item");
+    let started = Instant::now();
+    let (_, _, trees) = d.state();
+    assert!(started.elapsed() < Duration::from_secs(12), "{:?}", started.elapsed());
+    assert!(trees.iter().any(|t| t.compact_text.contains("does not answer")), "{trees:?}");
+}
+
 /// List items only offer actions such as "select", which do not pick the option.
 #[test]
 fn click_ref_picks_a_dropdown_option() {
@@ -355,4 +429,84 @@ fn controls_inside_a_notebook_page_are_hit() {
     let (x, y) = find(&trees[0].nodes, "High").unwrap().bbox.expect("bbox").center();
     d.act_ok(vec![click(x, y)]);
     poll("High checked by position", || checked("High").then_some(()));
+}
+
+/// GTK4 buttons act 250 ms after a semantic click; the reply must not come before that.
+#[test]
+fn a_semantic_click_has_taken_effect_when_the_batch_returns() {
+    let d = Daemon::start("click-delay", &["--popover"]);
+    d.act_ok(vec![click_ref(&d.find("Menu"))]);
+    d.wait_for_text("Popover Item");
+    d.act_ok(vec![click_ref(&d.find("Popover Item"))]);
+    let text = d.tree("w1").unwrap().compact_text;
+    assert!(text.contains("Clicked: Popover Item"), "{text}");
+}
+
+#[test]
+fn tree_shows_values_and_tooltips_but_not_passwords_or_hidden_controls() {
+    let d = Daemon::start("values", &["--notebook"]);
+    let text = d.tree("w1").unwrap().compact_text;
+    assert!(text.contains("value=\"visible-value\""), "{text}");
+    assert!(!text.contains("hunter2"), "password leaked: {text}");
+    assert!(text.contains("button \"Rectangle Tool - Draw (R)\""), "{text}");
+    assert!(!text.contains("Hidden Button"), "{text}");
+}
+
+/// A tooltip changes nothing that the agent relies on; a menu does.
+#[test]
+fn a_tooltip_does_not_make_the_state_stale() {
+    fn find<'a>(nodes: &'a [A11yNode], name: &str) -> Option<&'a A11yNode> {
+        nodes.iter().find_map(|n| {
+            (n.name == name).then_some(n).or_else(|| find(&n.children, name))
+        })
+    }
+    let d = Daemon::start("tooltip", &["--notebook"]);
+    let rev = d.stable_rev();
+    let trees = match d.call(ClientMessage::GetState { window_id: None, include_bboxes: true }) {
+        ServerResponse::State { trees, .. } => trees,
+        other => panic!("expected state, got {other:?}"),
+    };
+    let button = find(&trees[0].nodes, "Rectangle Tool - Draw (R)").expect("button");
+    let (x, y) = button.bbox.expect("bbox").center();
+    let before = d.snapshot();
+    let hover = vec![Action::Scroll { x, y, dx: 0.0, dy: 1.0 }, Action::WaitMs { ms: 1500 }];
+    assert!(matches!(d.act(rev, hover), ServerResponse::BatchResult { .. }));
+    assert!(before != d.snapshot(), "no tooltip appeared");
+    match d.act(rev, vec![click(5, 5)]) {
+        ServerResponse::BatchResult { .. } => {}
+        other => panic!("a tooltip made the state stale: {other:?}"),
+    }
+
+    let d = Daemon::start("menu-rev", &["--popover"]);
+    let rev = d.stable_rev();
+    d.act(rev, vec![click_ref(&d.find("Menu")), Action::WaitMs { ms: 300 }]);
+    match d.act(rev, vec![click(5, 5)]) {
+        ServerResponse::Error { error } => assert_eq!(error.code, ErrorCode::ErrStaleState),
+        other => panic!("input accepted with an unseen menu open: {other:?}"),
+    }
+}
+
+/// A window opening while the tree is read must not be covered by the returned revision.
+#[test]
+fn state_does_not_vouch_for_a_window_it_does_not_list() {
+    let d = Daemon::start("state-race", &[]);
+    // The read also has to find a change of its own, which is what bumps the revision.
+    d.act_ok(vec![type_ref(&d.find("Document"), "changed", true)]);
+    d.signal_app("-STOP");
+    std::thread::scope(|scope| {
+        let state = scope.spawn(|| d.state());
+        std::thread::sleep(Duration::from_millis(150));
+        let cmd = vec![fixture_path(), "--new-instance".into()];
+        d.call(ClientMessage::LaunchApp { cmd, env: Default::default() });
+        // The new window maps while the first application is still not answering.
+        std::thread::sleep(Duration::from_millis(1300));
+        d.signal_app("-CONT");
+        let (rev, windows, _) = state.join().unwrap();
+        if windows.len() == 1 {
+            match d.act(rev, vec![click(5, 5)]) {
+                ServerResponse::Error { error } => assert_eq!(error.code, ErrorCode::ErrStaleState),
+                other => panic!("input accepted with an unseen window open: {other:?}"),
+            }
+        }
+    });
 }

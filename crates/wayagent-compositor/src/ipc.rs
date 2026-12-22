@@ -460,17 +460,23 @@ async fn dispatch_message(
                 executed: 0,
                 dirty: None,
                 pending: Vec::new(),
+                click_done: false,
+                keys_from: None,
             };
+            let events = ctx.event_tx.subscribe();
             if let Err(mut error) = batch.run(actions).await {
                 error.executed_actions = Some(batch.executed);
                 return (ServerResponse::Error { error }, None);
             }
             let (new_rev, executed_actions) = (batch.rev, batch.executed);
+            let batch_click_done = batch.click_done;
             let mut last_dirty = batch.dirty;
 
             let mut settled = false;
             if let Some(wait_ms) = wait_settle_ms {
-                let mut rx = ctx.event_tx.subscribe();
+                // After a semantic click the response may already be drawn; otherwise only
+                // what happens from here on answers the last input.
+                let mut rx = if batch_click_done { events } else { ctx.event_tx.subscribe() };
                 let deadline = tokio::time::sleep(Duration::from_millis(wait_ms));
                 tokio::pin!(deadline);
                 loop {
@@ -643,26 +649,6 @@ async fn dispatch_message(
                     }
                 }
             }
-            if matches!(condition, WaitCondition::PortalRequest) {
-                if let Some(ref portal) = ctx.portal {
-                    tokio::select! {
-                        _ = &mut deadline => {
-                            return (ServerResponse::WaitResult { matched: false, event: None }, None);
-                        }
-                        ev_opt = portal.first_pending_event() => {
-                            if let Some(ev) = ev_opt {
-                                return (
-                                    ServerResponse::WaitResult {
-                                        matched: true,
-                                        event: Some(ev),
-                                    },
-                                    None,
-                                );
-                            }
-                        }
-                    }
-                }
-            }
             // Subscribe first, then replay: an event sent in between lands in
             // either `rx` or the history, never in neither.
             let mut rx = ctx.event_tx.subscribe();
@@ -684,18 +670,26 @@ async fn dispatch_message(
                     _ => std::future::pending().await,
                 }
             };
-            let event = tokio::select! {
-                ev = live => Some(ev),
-                _ = crawl => None,
-                _ = &mut deadline => None,
+            let named_window = async {
+                match &condition {
+                    WaitCondition::WindowOpened { app_id: Some(name) } => named_window(ctx, name).await,
+                    _ => std::future::pending().await,
+                }
             };
-            (
-                ServerResponse::WaitResult {
-                    matched: event.is_some(),
-                    event,
-                },
-                None,
-            )
+            let own_dialog = async {
+                match &condition {
+                    WaitCondition::PortalRequest => own_file_dialog(ctx).await,
+                    _ => std::future::pending().await,
+                }
+            };
+            let (matched, event) = tokio::select! {
+                ev = live => (true, Some(ev)),
+                ev = named_window => (true, Some(ev)),
+                ev = own_dialog => (false, Some(ev)),
+                _ = crawl => (false, None),
+                _ = &mut deadline => (false, None),
+            };
+            (ServerResponse::WaitResult { matched, event }, None)
         }
         ClientMessage::RespondPortal { request_id, result } => {
             let Some(ref portal) = ctx.portal else {
@@ -926,17 +920,122 @@ async fn dispatch_message(
 
 /// Fetch windows and re-crawl their trees, bumping `state_rev` (and emitting
 /// `TreeChanged`) for every tree that differs from the previous crawl.
+/// Resolves once a window goes by `name`: its app id, title or program, ignoring case.
+/// Agents usually know the command they launched, and some applications (LibreOffice)
+/// only set their final app id after the window has opened.
+async fn named_window(ctx: &Arc<IpcContext>, name: &str) -> ServerEvent {
+    let name = name.to_lowercase();
+    loop {
+        if let Ok((state_rev, windows)) = list_windows(ctx, None).await {
+            let found = windows.into_iter().find(|w| {
+                w.app_id.to_lowercase().contains(&name)
+                    || w.title.to_lowercase().contains(&name)
+                    || program_name(w.pid).is_some_and(|p| p.to_lowercase() == name)
+            });
+            if let Some(w) = found {
+                return ServerEvent::WindowOpened {
+                    state_rev,
+                    window_id: w.window_id,
+                    app_id: w.app_id,
+                    title: w.title,
+                };
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+}
+
+fn program_name(pid: u32) -> Option<String> {
+    let cmdline = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
+    let program = String::from_utf8_lossy(cmdline.split(|b| *b == 0).next()?).into_owned();
+    Some(program.rsplit('/').next()?.to_string())
+}
+
+/// Resolves once an application shows its own file dialog, which means that no portal
+/// request is coming.
+async fn own_file_dialog(ctx: &Arc<IpcContext>) -> ServerEvent {
+    loop {
+        tokio::time::sleep(OWN_DIALOG_POLL).await;
+        let Ok((_, windows)) = list_windows(ctx, None).await else { continue };
+        for w in windows.into_iter().filter(|w| w.is_popup && !w.privacy_locked) {
+            // Detached, so that the wait ending mid-crawl cannot lose a detected change.
+            let (task_ctx, id) = (ctx.clone(), w.window_id.clone());
+            let crawl = tokio::spawn(async move { refresh_state(&task_ctx, Some(id), false).await });
+            let Ok(Ok((state_rev, _, trees))) = crawl.await else {
+                continue;
+            };
+            if trees.iter().any(|t| is_file_dialog(&t.nodes)) {
+                return ServerEvent::WindowOpened {
+                    state_rev,
+                    window_id: w.window_id,
+                    app_id: w.app_id,
+                    title: w.title,
+                };
+            }
+        }
+    }
+}
+
+/// GTK3 has a role for file dialogs. GTK4 does not, so also accept a dialog with a text
+/// field and a button named Save or Open. Missing one only costs the rest of the wait.
+fn is_file_dialog(nodes: &[wayagent_proto::A11yNode]) -> bool {
+    fn any(nodes: &[wayagent_proto::A11yNode], f: &dyn Fn(&wayagent_proto::A11yNode) -> bool) -> bool {
+        nodes.iter().any(|n| f(n) || any(&n.children, f))
+    }
+    any(nodes, &|n| n.role == "file_chooser")
+        || (any(nodes, &|n| n.states.iter().any(|s| s == "editable"))
+            && any(nodes, &|n| n.role == "button" && matches!(n.name.as_str(), "Save" | "Open")))
+}
+
 async fn refresh_state(
     ctx: &Arc<IpcContext>,
     window_id: Option<String>,
     include_bboxes: bool,
 ) -> Result<(u64, Vec<WindowInfo>, Vec<A11yTree>), WireError> {
-    let (mut state_rev, mut windows) = list_windows(ctx, window_id).await?;
+    let mut attempt = 1;
+    loop {
+        let (listed_rev, listed) = list_windows(ctx, window_id.clone()).await?;
+        // Always list every window, so a dialog blocking the requested one is noticed.
+        let (listed_rev, listed) = match window_id {
+            Some(_) => list_windows(ctx, None).await?,
+            None => (listed_rev, listed),
+        };
+        let mut windows = listed.clone();
+        let (state_rev, trees, raced) =
+            crawl_windows(ctx, window_id.as_deref(), listed_rev, &mut windows, include_bboxes).await;
+        if !raced {
+            return Ok((state_rev, windows, trees));
+        }
+        // Something changed during the crawl. Returning the newest revision with this
+        // older view would let a batch through against a dialog the caller never saw.
+        if attempt == MAX_STATE_ATTEMPTS {
+            let (_, now) = list_windows(ctx, None).await?;
+            let ids = |w: &[WindowInfo]| w.iter().map(|w| w.window_id.clone()).collect::<Vec<_>>();
+            let same = ids(&now) == ids(&listed);
+            return Ok((if same { state_rev } else { listed_rev }, windows, trees));
+        }
+        attempt += 1;
+    }
+}
+
+/// Crawl the listed windows. Returns the revision after publishing their changes, and
+/// whether anything else bumped the revision meanwhile.
+async fn crawl_windows(
+    ctx: &Arc<IpcContext>,
+    only: Option<&str>,
+    mut state_rev: u64,
+    windows: &mut [WindowInfo],
+    include_bboxes: bool,
+) -> (u64, Vec<A11yTree>, bool) {
     let mut trees = Vec::new();
+    let mut raced = false;
     let Some(ref a11y) = ctx.a11y else {
-        return Ok((state_rev, windows, trees));
+        return (state_rev, trees, raced);
     };
-    for w in windows.iter_mut().filter(|w| !w.privacy_locked) {
+    for w in windows
+        .iter_mut()
+        .filter(|w| !w.privacy_locked && only.is_none_or(|id| id == w.window_id))
+    {
         let Ok((mut tree, changed)) = a11y
             .crawl_window(
                 &w.window_id,
@@ -966,6 +1065,7 @@ async fn refresh_state(
                     tree.compact_text
                         .replace_range(0..old_prefix.len(), &format!("# rev={new_rev} "));
                 }
+                raced |= new_rev != state_rev + 1;
                 state_rev = new_rev;
                 tree.state_rev = new_rev;
                 let _ = ctx.event_tx.send(ServerEvent::TreeChanged {
@@ -978,7 +1078,12 @@ async fn refresh_state(
         }
         trees.push(tree);
     }
-    Ok((state_rev, windows, trees))
+    let (tx, rx) = oneshot::channel();
+    let _ = ctx.cmd_tx.send(CompositorCommand::CheckRev { reply: tx });
+    if let Ok(now) = rx.await {
+        raced |= now != state_rev;
+    }
+    (state_rev, trees, raced)
 }
 
 async fn list_windows(
@@ -1000,7 +1105,7 @@ async fn list_windows(
 async fn replay_event(ctx: &IpcContext, condition: &WaitCondition) -> Option<ServerEvent> {
     let open_windows = match condition {
         // Portals replay their own pending queue.
-        WaitCondition::PortalRequest => return None,
+        WaitCondition::PortalRequest => return ctx.portal.as_ref()?.first_pending_event().await,
         // Without a baseline revision, "changed" can only mean "from now on".
         WaitCondition::TreeChanged { since_rev: None, .. } => return None,
         WaitCondition::WindowOpened { .. } => list_windows(ctx, None).await.ok()?.1,
@@ -1109,6 +1214,18 @@ async fn finish_takeover(ctx: &Arc<IpcContext>, session_id: &str, reason: &str) 
     Some(state_rev)
 }
 
+/// GTK4 buttons play a 250 ms press animation before a semantic click takes effect.
+const SEMANTIC_CLICK_DELAY: Duration = Duration::from_millis(300);
+
+/// Calc occasionally needed more than 200 ms.
+const CLICK_TO_KEY_DELAY: Duration = Duration::from_millis(500);
+
+/// Leaves a portal request time to arrive first.
+const OWN_DIALOG_POLL: Duration = Duration::from_millis(1000);
+
+/// How often to retry a state read that raced with a window opening or closing.
+const MAX_STATE_ATTEMPTS: usize = 3;
+
 /// One `ExecuteBatch` in progress.
 struct Batch<'a> {
     ctx: &'a Arc<IpcContext>,
@@ -1119,6 +1236,10 @@ struct Batch<'a> {
     /// Compositor input not sent yet. The flag marks the step that completes a
     /// requested action, since one action can expand into several steps.
     pending: Vec<(Action, bool)>,
+    /// The batch ended with a semantic click that the application has had time to handle.
+    click_done: bool,
+    /// When a focus change made by this batch has had time to happen.
+    keys_from: Option<tokio::time::Instant>,
 }
 
 impl Batch<'_> {
@@ -1134,9 +1255,17 @@ impl Batch<'_> {
                 Action::ClickRef { ref_id, button } => {
                     let a11y = self.ready_for_semantic_action().await?;
                     match a11y.click_ref(self.window_id, &ref_id).await {
-                        Ok(ClickRefOutcome::ExecutedSemantically) => self.executed += 1,
+                        Ok(ClickRefOutcome::ExecutedSemantically) => {
+                            self.executed += 1;
+                            tokio::time::sleep(SEMANTIC_CLICK_DELAY).await;
+                            self.click_done = true;
+                        }
                         Ok(ClickRefOutcome::FallbackClickPos(x, y)) => {
                             self.pending.push((Action::ClickPos { x, y, button }, true));
+                        }
+                        Ok(ClickRefOutcome::PressShortcut(key, modifiers)) => {
+                            self.let_click_land().await?;
+                            self.pending.push((press(&key, modifiers), true));
                         }
                         Err(e) => {
                             return Err(WireError::new(ErrorCode::ErrRefNotFound, e.to_string()))
@@ -1155,10 +1284,26 @@ impl Batch<'_> {
                     replace,
                     submit,
                 } => self.type_into_focus(text, replace, submit).await?,
+                key @ Action::PressKey { .. } => {
+                    self.let_click_land().await?;
+                    self.pending.push((key, true));
+                }
                 other => self.pending.push((other, true)),
             }
         }
         self.flush().await
+    }
+
+    /// Applications may move the focus some time after a click. LibreOffice does, and a
+    /// Return sent right behind the click is then lost.
+    async fn let_click_land(&mut self) -> Result<(), WireError> {
+        if matches!(self.pending.last(), Some((Action::ClickPos { .. }, _))) {
+            self.flush().await?;
+        }
+        if let Some(ready) = self.keys_from.take() {
+            tokio::time::sleep_until(ready).await;
+        }
+        Ok(())
     }
 
     async fn type_into_ref(
@@ -1174,7 +1319,10 @@ impl Batch<'_> {
             .await
             .map_err(|e| WireError::new(ErrorCode::ErrRefNotFound, e.to_string()))?;
         if typed {
+            // This moves the focus as well.
+            self.keys_from = Some(tokio::time::Instant::now() + CLICK_TO_KEY_DELAY);
             if submit {
+                self.let_click_land().await?;
                 self.pending.push((press("Return", vec![]), true));
             } else {
                 self.executed += 1;
@@ -1195,6 +1343,7 @@ impl Batch<'_> {
             button: wayagent_proto::MouseButton::Left,
         };
         self.pending.push((click, false));
+        self.let_click_land().await?;
         if !replace {
             // The click leaves the caret mid-text; append at the end instead.
             self.pending
@@ -1212,6 +1361,7 @@ impl Batch<'_> {
         replace: bool,
         submit: bool,
     ) -> Result<(), WireError> {
+        self.let_click_land().await?;
         let pasted = crate::input::types_via_clipboard(&text);
         let typing = Action::TypeText {
             ref_id: None,
@@ -1275,6 +1425,8 @@ impl Batch<'_> {
         if self.pending.is_empty() {
             return Ok(());
         }
+        self.click_done = false;
+        let ends_with_click = matches!(self.pending.last(), Some((Action::ClickPos { .. }, _)));
         let (steps, completes): (Vec<_>, Vec<_>) = self.pending.drain(..).unzip();
         let count = |n: usize| completes[..n].iter().filter(|c| **c).count();
         match send_batch_chunk(self.ctx, self.rev, self.window_id, steps).await {
@@ -1282,6 +1434,9 @@ impl Batch<'_> {
                 self.rev = rev;
                 self.executed += count(ran);
                 self.dirty = dirty;
+                if ends_with_click {
+                    self.keys_from = Some(tokio::time::Instant::now() + CLICK_TO_KEY_DELAY);
+                }
                 Ok(())
             }
             Err(e) => {

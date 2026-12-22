@@ -5,6 +5,7 @@ use std::time::Duration;
 use anyhow::{anyhow, Context, Result};
 use atspi::proxy::accessible::AccessibleProxy;
 use atspi::proxy::action::ActionProxy;
+use atspi::proxy::application::ApplicationProxy;
 use atspi::proxy::component::ComponentProxy;
 use atspi::proxy::editable_text::EditableTextProxy;
 use atspi::proxy::text::TextProxy;
@@ -12,7 +13,7 @@ use atspi::{CoordType, Interface, Role, State};
 use futures_util::StreamExt;
 use tokio::sync::{Mutex, RwLock};
 use tracing::{debug, info, warn};
-use wayagent_proto::{A11yNode, A11yTree, Rect};
+use wayagent_proto::{A11yNode, A11yTree, Modifier, Rect};
 use zbus::Connection;
 
 const MAX_DEPTH: usize = 24;
@@ -20,10 +21,20 @@ const MAX_NODES: usize = 1000;
 const MAX_VISITED_NODES: usize = 4000;
 /// Children listed per node, and the count beyond which asking for the list is unsafe.
 const MAX_CHILDREN: usize = 500;
+/// Longest text field contents shown to agents, in characters.
+const MAX_VALUE_CHARS: usize = 200;
+const MAX_TOOLTIP_CHARS: usize = 100;
+/// More indistinguishable siblings than this are counted instead of listed.
+const MAX_BLANK_ITEMS: usize = 12;
 const MAX_LISTABLE_CHILDREN: usize = 10_000;
 const CRAWL_CONCURRENCY: usize = 16;
 const NODE_TIMEOUT: Duration = Duration::from_secs(2);
 const CRAWL_TIMEOUT: Duration = Duration::from_secs(8);
+/// An application that takes this long to list its windows is not going to answer.
+const APP_TIMEOUT: Duration = Duration::from_secs(4);
+const NOT_ANSWERING: &str = "[not listed: this application does not answer accessibility requests, \
+usually because it is busy or a dialog just opened. Work from desktop_snapshot with click_pos, \
+type_text without ref_id and press_key; closing the dialog brings this list back.]\n";
 
 /// Bus name and object path of an accessible.
 type ObjectId = (String, String);
@@ -53,6 +64,10 @@ struct RawNode {
     name: String,
     states: Vec<String>,
     value_len: Option<usize>,
+    value: Option<String>,
+    showing: bool,
+    /// Inside a visible scroll area, so off-screen content can be scrolled to.
+    scrolls: bool,
     bbox: Option<Rect>,
     actions: Vec<String>,
     omitted_children: Option<usize>,
@@ -94,12 +109,16 @@ pub struct ResolvedRef {
     pub bbox: Option<Rect>,
     pub actions: Vec<String>,
     pub is_text: bool,
+    /// A visible button whose position can be relied on.
+    pub is_plain_button: bool,
 }
 
 #[derive(Debug, Clone)]
 pub enum ClickRefOutcome {
     ExecutedSemantically,
     FallbackClickPos(i32, i32),
+    /// Press this shortcut of the item instead.
+    PressShortcut(String, Vec<Modifier>),
 }
 
 #[derive(Clone)]
@@ -225,9 +244,25 @@ impl A11yBridge {
         let nodes = if let Some((bus_name, obj_path)) = target_app {
             // If the application has multiple top-level frames/dialogs, match the one
             // corresponding to this window's title so refs and trees stay per-window.
-            let roots = self
-                .select_window_roots(&bus_name, &obj_path, title)
-                .await;
+            let roots = self.select_window_roots(&bus_name, &obj_path, title);
+            let Ok(roots) = tokio::time::timeout(APP_TIMEOUT, roots).await else {
+                warn!(%window_id, pid, "application does not answer accessibility requests");
+                return Ok((
+                    A11yTree {
+                        state_rev,
+                        window_id: window_id.to_string(),
+                        app_id: app_id.to_string(),
+                        title: title.to_string(),
+                        width,
+                        height,
+                        hash: String::new(),
+                        compact_text: NOT_ANSWERING.to_string(),
+                        node_count: 0,
+                        nodes: Vec::new(),
+                    },
+                    false,
+                ));
+            };
             let mut raw = self.fetch_nodes(roots.clone(), include_bboxes).await;
             build_tree(&mut raw, &roots, window_id, pid, include_bboxes, &mut crawl)
         } else {
@@ -370,8 +405,22 @@ impl A11yBridge {
             while let Ok(Some((parent, node))) =
                 tokio::time::timeout_at(deadline, fetched.next()).await
             {
-                let Some(node) = node else { continue };
+                let Some(mut node) = node else { continue };
                 let index = nodes.len();
+                // Submenus of closed menus can be most of an application's tree and push
+                // its visible controls over the node limit. They appear once opened.
+                let parent_node = parent.map(|p: usize| &nodes[p]);
+                let in_menu = parent_node.is_some_and(|p| p.role == Role::Menu);
+                // A showing scroll area makes its whole content worth listing.
+                node.scrolls = parent_node.is_some_and(|p| p.scrolls)
+                    || (node.showing && matches!(node.role, Role::ScrollPane | Role::Viewport));
+                if parent_node.is_some_and(|p| is_hidden_child(&node, p)) {
+                    continue;
+                }
+                if node.role == Role::Menu && in_menu && !node.showing && !node.child_ids.is_empty() {
+                    node.omitted_children = Some(node.child_ids.len());
+                    node.child_ids.clear();
+                }
                 for child in &node.child_ids {
                     if seen.insert(child.clone()) {
                         next.push((Some(index), child.clone()));
@@ -404,6 +453,13 @@ impl A11yBridge {
         let role = role.ok()?;
         let state_set = state_set.unwrap_or_default();
         let interfaces = interfaces.unwrap_or_default();
+        let showing = state_set.contains(State::Showing);
+        let mut name = one_line(&name.unwrap_or_default());
+        // Icon-only controls usually carry their label in the tooltip.
+        if name.trim().is_empty() && is_control(role) {
+            name = one_line(&proxy.description().await.unwrap_or_default());
+            name = name.chars().take(MAX_TOOLTIP_CHARS).collect();
+        }
         let child_count = child_count.map(|n| n.max(0) as usize).ok();
 
         let states = [
@@ -431,8 +487,8 @@ impl A11yBridge {
             let actions = proxy.get_actions().await.unwrap_or_default();
             actions.into_iter().map(|a| a.name).collect::<Vec<_>>()
         };
-        // Only the length: never leak password contents.
-        let value_len = async {
+        // Password contents are never read, only their length.
+        let value = async {
             let holds_text = matches!(
                 role,
                 Role::Text
@@ -440,11 +496,22 @@ impl A11yBridge {
                     | Role::PasswordText
                     | Role::DocumentText
                     | Role::SpinButton
-            );
+            ) || (role == Role::Paragraph && state_set.contains(State::Editable));
             if !holds_text || !interfaces.contains(Interface::Text) {
-                return None;
+                return (None, None);
             }
-            self.char_count(id).await.map(|n| n.max(0) as usize)
+            let Some(proxy) = proxy!(self, TextProxy, id) else {
+                return (None, None);
+            };
+            let Ok(len) = proxy.character_count().await else {
+                return (None, None);
+            };
+            let len = len.max(0) as usize;
+            if role == Role::PasswordText || len == 0 {
+                return (Some(len), None);
+            }
+            let text = proxy.get_text(0, len.min(MAX_VALUE_CHARS) as i32).await.ok();
+            (Some(len), text.map(|t| t.chars().take(MAX_VALUE_CHARS).collect::<String>()))
         };
         let children = async {
             match child_count {
@@ -454,7 +521,7 @@ impl A11yBridge {
                 _ => proxy.get_children().await.unwrap_or_default(),
             }
         };
-        let (actions, value_len, children) = tokio::join!(actions, value_len, children);
+        let (actions, (value_len, value), children) = tokio::join!(actions, value, children);
 
         let bbox = if interfaces.contains(Interface::Component)
             && (include_bboxes || !actions.is_empty() || value_len.is_some())
@@ -481,9 +548,12 @@ impl A11yBridge {
         Some(RawNode {
             id: id.clone(),
             role,
-            name: name.unwrap_or_default(),
+            name,
             states,
             value_len,
+            value,
+            showing,
+            scrolls: false,
             bbox,
             actions,
             omitted_children,
@@ -516,6 +586,11 @@ impl A11yBridge {
         }
 
         let bbox = self.current_bbox(&resolved).await;
+        if self.is_gtk3(&resolved).await {
+            if let Some(outcome) = self.gtk3_click(&resolved, bbox).await {
+                return Ok(outcome);
+            }
+        }
 
         if let Ok(builder) = ActionProxy::builder(&self.conn)
             .destination(resolved.bus_name.as_str())
@@ -551,6 +626,37 @@ impl A11yBridge {
         Err(anyhow!(
             "ref_id {ref_id} has no click action and no position on screen"
         ))
+    }
+
+    async fn is_gtk3(&self, resolved: &ResolvedRef) -> bool {
+        let version = async {
+            let id = (resolved.bus_name.clone(), "/org/a11y/atspi/accessible/root".to_string());
+            let app = proxy!(self, ApplicationProxy, id)?;
+            let name = app.toolkit_name().await.ok()?;
+            Some((name, app.version().await.ok()?))
+        };
+        matches!(
+            tokio::time::timeout(NODE_TIMEOUT, version).await,
+            Ok(Some((name, version))) if name.eq_ignore_ascii_case("gtk") && version.starts_with("3.")
+        )
+    }
+
+    /// GTK3 runs actions inside its accessibility handler. If one opens a dialog that
+    /// blocks, the application answers no further requests until the dialog closes, so
+    /// use real input where possible.
+    async fn gtk3_click(&self, resolved: &ResolvedRef, bbox: Option<Rect>) -> Option<ClickRefOutcome> {
+        if let Some(bbox) = bbox.filter(|_| resolved.is_plain_button) {
+            let (x, y) = bbox.center();
+            return Some(ClickRefOutcome::FallbackClickPos(x, y));
+        }
+        let id = (resolved.bus_name.clone(), resolved.object_path.clone());
+        let role = proxy!(self, AccessibleProxy, id)?.get_role().await.ok()?;
+        if role != Role::MenuItem {
+            return None;
+        }
+        let binding = proxy!(self, ActionProxy, id)?.get_key_binding(0).await.ok()?;
+        let (key, modifiers) = parse_gtk3_shortcut(&binding)?;
+        Some(ClickRefOutcome::PressShortcut(key, modifiers))
     }
 
     /// Replace the text of `ref_id`, or append to it, via the `EditableText` interface.
@@ -681,6 +787,36 @@ fn duplicated_offsets(raw: &[RawNode]) -> Vec<(i32, i32)> {
     offsets
 }
 
+/// Long runs of items with nothing to tell them apart, such as colour swatches, only cost
+/// tokens and room. Replaces them with a count and returns which nodes were dropped.
+fn drop_blank_items(raw: &mut [RawNode]) -> Vec<bool> {
+    let mut blank = vec![false; raw.len()];
+    // Children always come after their parent, so go backwards.
+    for index in (0..raw.len()).rev() {
+        let n = &raw[index];
+        blank[index] = matches!(n.role, Role::ListItem | Role::DrawingArea | Role::Icon | Role::Image)
+            && n.name.trim().is_empty()
+            && n.value_len.is_none()
+            && n.omitted_children.is_none()
+            && !n.states.iter().any(|s| matches!(s.as_str(), "focused" | "checked" | "selected"))
+            && n.children.iter().all(|&c| blank[c]);
+    }
+    let mut dropped = vec![false; raw.len()];
+    for index in 0..raw.len() {
+        let children = std::mem::take(&mut raw[index].children);
+        let count = children.iter().filter(|&&c| blank[c]).count();
+        let drop_blanks = dropped[index] || count > MAX_BLANK_ITEMS;
+        if !dropped[index] && drop_blanks {
+            *raw[index].omitted_children.get_or_insert(0) += count;
+        }
+        for &c in &children {
+            dropped[c] = dropped[index] || (drop_blanks && blank[c]);
+        }
+        raw[index].children = children.into_iter().filter(|&c| !dropped[c]).collect();
+    }
+    dropped
+}
+
 fn build_tree(
     raw: &mut [RawNode],
     roots: &[ObjectId],
@@ -690,11 +826,14 @@ fn build_tree(
     crawl: &mut CrawlState,
 ) -> Vec<A11yNode> {
     let offsets = duplicated_offsets(raw);
+    let dropped = drop_blank_items(raw);
     let mut budget = MAX_NODES;
     let keep: Vec<bool> = raw
         .iter()
-        .map(|n| {
+        .zip(dropped)
+        .map(|(n, dropped)| {
             let keep = budget > 0
+                && !dropped
                 && (n.omitted_children.is_some()
                     || !should_prune_layout_box(
                         n.role, &n.name, &n.actions, n.value_len, &n.states,
@@ -739,6 +878,9 @@ fn build_tree(
                     bbox: node.bbox,
                     actions: node.actions.clone(),
                     is_text: node.value_len.is_some(),
+                    is_plain_button: node.showing
+                        && !node.scrolls
+                        && matches!(node.role, Role::Button | Role::ToggleButton),
                 },
             );
             vec![A11yNode {
@@ -747,6 +889,7 @@ fn build_tree(
                 name: std::mem::take(&mut node.name),
                 states: std::mem::take(&mut node.states),
                 value_len: node.value_len,
+                value: node.value.take(),
                 // Refs keep the reported box: without the panels' boxes there is no correction,
                 // and the tree hash must not depend on whether boxes were requested.
                 bbox: node.bbox.filter(|_| include_bboxes).map(|b| Rect {
@@ -766,6 +909,59 @@ fn build_tree(
         }
     }
     top
+}
+
+/// Applications keep whole panels and dialogs' alternative buttons around unshown. Clicking
+/// them does nothing, and they can outnumber the visible controls. Only trusted when the
+/// parent is marked as showing, since not every toolkit reports that state.
+fn is_hidden_child(node: &RawNode, parent: &RawNode) -> bool {
+    parent.showing
+        && !node.showing
+        && !node.scrolls
+        && !matches!(node.role, Role::Menu | Role::MenuItem | Role::PageTab)
+        && !matches!(parent.role, Role::Menu | Role::MenuBar | Role::ComboBox)
+}
+
+fn is_control(role: Role) -> bool {
+    matches!(
+        role,
+        Role::Button
+            | Role::ToggleButton
+            | Role::RadioButton
+            | Role::CheckBox
+            | Role::ComboBox
+            | Role::SpinButton
+            | Role::Slider
+            | Role::Entry
+            | Role::Text
+    )
+}
+
+/// The shortcut in a GTK3 key binding, "mnemonic;menu path;shortcut", such as
+/// "a;<Alt>f:a;<Primary><Shift>s". Keys that a text field would take do not count.
+fn parse_gtk3_shortcut(binding: &str) -> Option<(String, Vec<Modifier>)> {
+    let mut rest = binding.split(';').nth(2)?;
+    let mut modifiers = Vec::new();
+    while let Some((name, after)) = rest.strip_prefix('<').and_then(|r| r.split_once('>')) {
+        modifiers.push(match name.to_ascii_lowercase().as_str() {
+            "primary" | "control" | "ctrl" => Modifier::Ctrl,
+            "alt" | "mod1" => Modifier::Alt,
+            "shift" => Modifier::Shift,
+            _ => return None,
+        });
+        rest = after;
+    }
+    let safe = modifiers.contains(&Modifier::Ctrl) || modifiers.contains(&Modifier::Alt);
+    (safe && !rest.is_empty()).then(|| (rest.to_string(), modifiers))
+}
+
+/// The tree has one line per node: "Pen Tool\nDraw lines (B)" -> "Pen Tool - Draw lines (B)"
+fn one_line(text: &str) -> String {
+    if !text.contains('\n') {
+        return text.to_string();
+    }
+    let lines: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+    lines.join(" - ")
 }
 
 /// Exact names only: GTK4 also lists actions like "window.close" or "clipboard.copy".
@@ -861,6 +1057,11 @@ fn hash_nodes(
             hasher.update(b"len=");
             hasher.update(&len.to_le_bytes());
         }
+        if let Some(value) = &n.value {
+            hasher.update(b"value=");
+            hasher.update(value.as_bytes());
+            hasher.update(b"\0");
+        }
         // Other nodes only carry a bbox when the caller asked for one, and asking
         // must not look like a change.
         let interactive = !n.actions.is_empty() || n.value_len.is_some();
@@ -892,7 +1093,12 @@ fn format_nodes(nodes: &[A11yNode], indent: usize, out: &mut String) {
             out.push(' ');
             out.push_str(st);
         }
-        if let Some(len) = n.value_len {
+        if let Some(value) = &n.value {
+            out.push_str(&format!(" value={value:?}"));
+        }
+        // Redundant next to a complete value.
+        let shown = n.value.as_ref().map(|v| v.chars().count());
+        if let Some(len) = n.value_len.filter(|len| shown != Some(*len)) {
             out.push_str(&format!(" value_len={len}"));
         }
         if let Some(b) = n.bbox {
@@ -917,6 +1123,7 @@ mod tests {
             name: name.into(),
             states: vec!["enabled".into()],
             value_len: None,
+            value: None,
             bbox,
             actions: actions.into_iter().map(String::from).collect(),
             omitted_children: None,
@@ -933,6 +1140,7 @@ mod tests {
             bbox,
             actions: vec![],
             is_text: false,
+            is_plain_button: false,
         }
     }
 
@@ -999,6 +1207,21 @@ mod tests {
     }
 
     #[test]
+    fn gtk3_shortcuts_are_parsed() {
+        let parsed = parse_gtk3_shortcut("a;<Alt>f:a;<Primary><Shift>s");
+        assert_eq!(parsed, Some(("s".into(), vec![Modifier::Ctrl, Modifier::Shift])));
+        for unusable in ["", "u;<Alt>e:u;", "p;<Alt>t:p;p", "x;;<Hyper>x"] {
+            assert_eq!(parse_gtk3_shortcut(unusable), None, "{unusable}");
+        }
+    }
+
+    #[test]
+    fn multi_line_names_are_joined() {
+        assert_eq!(one_line("Pen Tool\n\n Draw lines (B)\n"), "Pen Tool - Draw lines (B)");
+        assert_eq!(one_line(""), "");
+    }
+
+    #[test]
     fn notebook_page_offsets_are_counted_once() {
         let r = |x, y, width, height| Rect { x, y, width, height };
         // stack -> page -> its content, as reported by GTK4 for a 24px margin
@@ -1010,6 +1233,35 @@ mod tests {
     }
 
     #[test]
+    fn long_runs_of_blank_items_are_counted() {
+        let raw_node = |path: String, role, name: &str, children| RawNode {
+            id: (":1.1".into(), path),
+            role,
+            name: name.into(),
+            states: vec![],
+            value_len: None,
+            value: None,
+            showing: true,
+            scrolls: false,
+            bbox: None,
+            actions: vec![],
+            omitted_children: None,
+            child_ids: vec![],
+            children,
+        };
+        let mut raw = vec![raw_node("/t".into(), Role::Table, "", (1..=30).collect())];
+        raw.extend((1..=30).map(|i| {
+            let name = if i == 7 { "Red" } else { "" };
+            raw_node(format!("/{i}"), Role::ListItem, name, if i == 1 { vec![31] } else { vec![] })
+        }));
+        raw.push(raw_node("/d".into(), Role::DrawingArea, "", vec![]));
+        let dropped = drop_blank_items(&mut raw);
+        assert_eq!(raw[0].children, vec![7]);
+        assert_eq!(raw[0].omitted_children, Some(29));
+        assert!(dropped[1] && dropped[31] && !dropped[7] && !dropped[0]);
+    }
+
+    #[test]
     fn build_tree_prunes_layout_and_drops_deepest_nodes_at_the_cap() {
         let raw_node = |path: String, role, name: &str, children| RawNode {
             id: (":1.1".into(), path),
@@ -1017,6 +1269,9 @@ mod tests {
             name: name.into(),
             states: vec![],
             value_len: None,
+            value: None,
+            showing: true,
+            scrolls: false,
             bbox: None,
             actions: vec![],
             omitted_children: None,

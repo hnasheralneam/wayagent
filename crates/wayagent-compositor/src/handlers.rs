@@ -342,8 +342,11 @@ impl XdgShellHandler for WayAgentState {
             warn!(error = %e, "failed to track popup");
         }
         let _ = surface.send_configure();
-        let rev = self.bump_rev();
-        let popup_id = format!("popup-{rev}");
+        // Only a grab changes what input does (see `grab`). A tooltip must not
+        // invalidate the agent's view of the window.
+        let rev = self.state_rev;
+        self.popup_seq += 1;
+        let popup_id = format!("popup-{}", self.popup_seq);
         self.popup_ids
             .insert(surface.wl_surface().id(), popup_id.clone());
         let parent_wid = find_popup_root_surface(&PopupKind::Xdg(surface.clone()))
@@ -366,10 +369,11 @@ impl XdgShellHandler for WayAgentState {
         for managed in self.windows.values_mut() {
             managed.needs_render = true;
         }
-        let rev = self.bump_rev();
+        let id = surface.wl_surface().id();
+        let rev = if self.grabbing_popups.remove(&id) { self.bump_rev() } else { self.state_rev };
         let popup_id = self
             .popup_ids
-            .remove(&surface.wl_surface().id())
+            .remove(&id)
             .unwrap_or_else(|| format!("popup-{rev}"));
         let _ = self.event_tx.send(ServerEvent::PopupClosed {
             state_rev: rev,
@@ -378,6 +382,9 @@ impl XdgShellHandler for WayAgentState {
     }
 
     fn grab(&mut self, surface: PopupSurface, _seat: WlSeat, serial: Serial) {
+        if self.grabbing_popups.insert(surface.wl_surface().id()) {
+            self.bump_rev();
+        }
         let popup = PopupKind::Xdg(surface);
         let Ok(root) = find_popup_root_surface(&popup) else {
             return;

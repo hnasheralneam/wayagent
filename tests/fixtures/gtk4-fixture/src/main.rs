@@ -5,15 +5,22 @@ use gtk4::glib;
 use gtk4::prelude::*;
 use gtk4::{
     Application, ApplicationWindow, Box as GtkBox, Button, CheckButton, DrawingArea, DropDown, Entry, FileDialog, Label,
-    MenuButton, Notebook, Orientation, Popover, Window,
+    MenuButton, Notebook, Orientation, PasswordEntry, Popover, Window,
 };
 
 fn main() -> glib::ExitCode {
     let canvas_only = std::env::args().any(|a| a == "--canvas-only");
     let popover = std::env::args().any(|a| a == "--popover");
+    let new_instance = std::env::args().any(|a| a == "--new-instance");
     let notebook = std::env::args().any(|a| a == "--notebook");
+    let file_dialog = std::env::args().any(|a| a == "--file-dialog");
     let app = Application::builder()
         .application_id("org.wayagent.Fixture")
+        .flags(if new_instance {
+            gtk4::gio::ApplicationFlags::NON_UNIQUE
+        } else {
+            gtk4::gio::ApplicationFlags::empty()
+        })
         .build();
 
     app.connect_activate(move |app| {
@@ -26,9 +33,26 @@ fn main() -> glib::ExitCode {
         } else {
             build_standard_window(app);
         }
+        if file_dialog {
+            let parent = app.active_window();
+            // Opens after the test has started to wait.
+            glib::timeout_add_seconds_local_once(4, move || show_own_file_dialog(parent.as_ref()));
+        }
     });
 
     app.run_with_args::<&str>(&[])
+}
+
+/// A file dialog drawn by the application itself, without the portal.
+#[allow(deprecated)]
+fn show_own_file_dialog(parent: Option<&Window>) {
+    gtk4::FileChooserDialog::new(
+        Some("Own Save Dialog"),
+        parent,
+        gtk4::FileChooserAction::Save,
+        &[("Save", gtk4::ResponseType::Accept)],
+    )
+    .present();
 }
 
 fn build_canvas_window(app: &Application) {
@@ -121,6 +145,14 @@ fn build_notebook_window(app: &Application) {
     row.append(&low);
     row.append(&high);
     page.append(&row);
+    page.append(&Entry::builder().text("visible-value").build());
+    let password = PasswordEntry::new();
+    password.set_text("hunter2-secret");
+    page.append(&password);
+    page.append(&Button::builder().icon_name("edit-copy").tooltip_text("Rectangle Tool\nDraw (R)").build());
+    let hidden = Button::with_label("Hidden Button");
+    hidden.set_visible(false);
+    page.append(&hidden);
     let notebook = Notebook::new();
     notebook.append_page(&page, Some(&Label::new(Some("Config"))));
     win.set_child(Some(&notebook));

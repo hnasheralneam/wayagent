@@ -67,7 +67,7 @@ pub fn tool_definitions() -> Value {
     json!([
         {
             "name": "desktop_state",
-            "description": "Return window list, monotonic state_rev, and compact AT-SPI2 semantic tree.",
+            "description": "Return window list, monotonic state_rev, and compact AT-SPI2 semantic tree. Text fields show their contents as value=\"...\" (password fields only value_len). A window with parent_window_id is a dialog and usually blocks its parent until dismissed.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -157,7 +157,7 @@ pub fn tool_definitions() -> Value {
                                     "required": ["op", "ms"],
                                     "properties": {
                                         "op": { "const": "wait_ms" },
-                                        "ms": { "type": "integer", "maximum": 2000 }
+                                        "ms": { "type": "integer", "maximum": 10000 }
                                     }
                                 }
                             ]
@@ -182,7 +182,7 @@ pub fn tool_definitions() -> Value {
         },
         {
             "name": "desktop_wait",
-            "description": "Wait for a compositor or accessibility event.",
+            "description": "Wait for a compositor or accessibility event. portal_request returns early with matched=false and a window_opened event when the application shows its own file dialog instead: operate that window.",
             "inputSchema": {
                 "type": "object",
                 "required": ["condition", "timeout_ms"],
