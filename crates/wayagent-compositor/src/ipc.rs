@@ -654,6 +654,12 @@ async fn dispatch_message(
                         _ = &mut deadline => {
                             return (ServerResponse::WaitResult { matched: false, event: None }, None);
                         }
+                        dialog = own_file_dialog(ctx) => {
+                            return (
+                                ServerResponse::WaitResult { matched: false, event: Some(dialog) },
+                                None,
+                            );
+                        }
                         ev_opt = portal.first_pending_event() => {
                             if let Some(ev) = ev_opt {
                                 return (
@@ -931,6 +937,34 @@ async fn dispatch_message(
 
 /// Fetch windows and re-crawl their trees, bumping `state_rev` (and emitting
 /// `TreeChanged`) for every tree that differs from the previous crawl.
+/// Resolves once an application shows its own file dialog, which means that no portal
+/// request is coming.
+async fn own_file_dialog(ctx: &Arc<IpcContext>) -> ServerEvent {
+    loop {
+        tokio::time::sleep(OWN_DIALOG_POLL).await;
+        let Ok((_, windows)) = list_windows(ctx, None).await else { continue };
+        for w in windows.into_iter().filter(|w| w.is_popup && !w.privacy_locked) {
+            // Detached, so that the wait ending mid-crawl cannot lose a detected change.
+            let (task_ctx, id) = (ctx.clone(), w.window_id.clone());
+            let crawl = tokio::spawn(async move { refresh_state(&task_ctx, Some(id), false).await });
+            let Ok(Ok((state_rev, _, trees))) = crawl.await else {
+                continue;
+            };
+            fn has_chooser(nodes: &[wayagent_proto::A11yNode]) -> bool {
+                nodes.iter().any(|n| n.role == "file_chooser" || has_chooser(&n.children))
+            }
+            if trees.iter().any(|t| has_chooser(&t.nodes)) {
+                return ServerEvent::WindowOpened {
+                    state_rev,
+                    window_id: w.window_id,
+                    app_id: w.app_id,
+                    title: w.title,
+                };
+            }
+        }
+    }
+}
+
 async fn refresh_state(
     ctx: &Arc<IpcContext>,
     window_id: Option<String>,
@@ -1160,6 +1194,9 @@ async fn finish_takeover(ctx: &Arc<IpcContext>, session_id: &str, reason: &str) 
 
 /// GTK4 buttons play a 250 ms press animation before a semantic click takes effect.
 const SEMANTIC_CLICK_DELAY: Duration = Duration::from_millis(300);
+
+/// Leaves a portal request time to arrive first.
+const OWN_DIALOG_POLL: Duration = Duration::from_millis(1000);
 
 /// How often to retry a state read that raced with a window opening or closing.
 const MAX_STATE_ATTEMPTS: usize = 3;

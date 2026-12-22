@@ -34,7 +34,7 @@ Follow this exact loop for 95% of desktop tasks:
 5. Verify outcome via desktop_state (or return DONE).
 ```
 
-**No portal request in step 4?** If it returns `matched: false`, the app draws its own dialog (Mousepad, LibreOffice): call `desktop_state`, find the new window (often containing a `file_chooser`), set its name field to the absolute path with `replace: true` and click its Save/Open button.
+**No portal request in step 4?** If it returns `matched: false` (it returns early, with the dialog as a `window_opened` event, when the app shows its own), the app draws its own dialog (Mousepad, LibreOffice): call `desktop_state`, find the new window (often containing a `file_chooser`), set its name field to the absolute path with `replace: true` and click its Save/Open button.
 
 ---
 
@@ -76,7 +76,7 @@ Modifiers: `"ctrl"`, `"alt"`, `"shift"`, `"super"`. Common keysyms: `"Return"`, 
 { "op": "scroll", "x": 400, "y": 300, "dx": 0.0, "dy": 120.0 }
 { "op": "wait_ms", "ms": 250 }
 ```
-*(Note: `wait_ms` is capped at `2000` ms. For longer waits, use `desktop_wait`.)*
+*(Note: `wait_ms` is capped at `10000` ms. For longer waits, use `desktop_wait`.)*
 
 ---
 

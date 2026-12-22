@@ -22,6 +22,7 @@ const MAX_VISITED_NODES: usize = 4000;
 const MAX_CHILDREN: usize = 500;
 /// Longest text field contents shown to agents, in characters.
 const MAX_VALUE_CHARS: usize = 200;
+const MAX_TOOLTIP_CHARS: usize = 100;
 const MAX_LISTABLE_CHILDREN: usize = 10_000;
 const CRAWL_CONCURRENCY: usize = 16;
 const NODE_TIMEOUT: Duration = Duration::from_secs(2);
@@ -57,6 +58,8 @@ struct RawNode {
     value_len: Option<usize>,
     value: Option<String>,
     showing: bool,
+    /// Inside a visible scroll area, so off-screen content can be scrolled to.
+    scrolls: bool,
     bbox: Option<Rect>,
     actions: Vec<String>,
     omitted_children: Option<usize>,
@@ -378,7 +381,14 @@ impl A11yBridge {
                 let index = nodes.len();
                 // Submenus of closed menus can be most of an application's tree and push
                 // its visible controls over the node limit. They appear once opened.
-                let in_menu = parent.is_some_and(|p: usize| nodes[p].role == Role::Menu);
+                let parent_node = parent.map(|p: usize| &nodes[p]);
+                let in_menu = parent_node.is_some_and(|p| p.role == Role::Menu);
+                // A showing scroll area makes its whole content worth listing.
+                node.scrolls = parent_node.is_some_and(|p| p.scrolls)
+                    || (node.showing && matches!(node.role, Role::ScrollPane | Role::Viewport));
+                if parent_node.is_some_and(|p| is_hidden_child(&node, p)) {
+                    continue;
+                }
                 if node.role == Role::Menu && in_menu && !node.showing && !node.child_ids.is_empty() {
                     node.omitted_children = Some(node.child_ids.len());
                     node.child_ids.clear();
@@ -416,6 +426,12 @@ impl A11yBridge {
         let state_set = state_set.unwrap_or_default();
         let interfaces = interfaces.unwrap_or_default();
         let showing = state_set.contains(State::Showing);
+        let mut name = one_line(&name.unwrap_or_default());
+        // Icon-only controls usually carry their label in the tooltip.
+        if name.trim().is_empty() && is_control(role) {
+            name = one_line(&proxy.description().await.unwrap_or_default());
+            name = name.chars().take(MAX_TOOLTIP_CHARS).collect();
+        }
         let child_count = child_count.map(|n| n.max(0) as usize).ok();
 
         let states = [
@@ -504,11 +520,12 @@ impl A11yBridge {
         Some(RawNode {
             id: id.clone(),
             role,
-            name: name.unwrap_or_default(),
+            name,
             states,
             value_len,
             value,
             showing,
+            scrolls: false,
             bbox,
             actions,
             omitted_children,
@@ -794,6 +811,41 @@ fn build_tree(
     top
 }
 
+/// Applications keep whole panels and dialogs' alternative buttons around unshown. Clicking
+/// them does nothing, and they can outnumber the visible controls. Only trusted when the
+/// parent is marked as showing, since not every toolkit reports that state.
+fn is_hidden_child(node: &RawNode, parent: &RawNode) -> bool {
+    parent.showing
+        && !node.showing
+        && !node.scrolls
+        && !matches!(node.role, Role::Menu | Role::MenuItem | Role::PageTab)
+        && !matches!(parent.role, Role::Menu | Role::MenuBar | Role::ComboBox)
+}
+
+fn is_control(role: Role) -> bool {
+    matches!(
+        role,
+        Role::Button
+            | Role::ToggleButton
+            | Role::RadioButton
+            | Role::CheckBox
+            | Role::ComboBox
+            | Role::SpinButton
+            | Role::Slider
+            | Role::Entry
+            | Role::Text
+    )
+}
+
+/// The tree has one line per node: "Pen Tool\nDraw lines (B)" -> "Pen Tool - Draw lines (B)"
+fn one_line(text: &str) -> String {
+    if !text.contains('\n') {
+        return text.to_string();
+    }
+    let lines: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+    lines.join(" - ")
+}
+
 /// Exact names only: GTK4 also lists actions like "window.close" or "clipboard.copy".
 fn is_click_action(name: &str) -> bool {
     ["click", "press", "activate", "toggle", "jump"]
@@ -1036,6 +1088,12 @@ mod tests {
     }
 
     #[test]
+    fn multi_line_names_are_joined() {
+        assert_eq!(one_line("Pen Tool\n\n Draw lines (B)\n"), "Pen Tool - Draw lines (B)");
+        assert_eq!(one_line(""), "");
+    }
+
+    #[test]
     fn notebook_page_offsets_are_counted_once() {
         let r = |x, y, width, height| Rect { x, y, width, height };
         // stack -> page -> its content, as reported by GTK4 for a 24px margin
@@ -1056,6 +1114,7 @@ mod tests {
             value_len: None,
             value: None,
             showing: true,
+            scrolls: false,
             bbox: None,
             actions: vec![],
             omitted_children: None,

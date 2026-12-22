@@ -182,7 +182,7 @@ pub fn tool_definitions() -> Value {
         },
         {
             "name": "desktop_wait",
-            "description": "Wait for a compositor or accessibility event.",
+            "description": "Wait for a compositor or accessibility event. portal_request returns early with matched=false and a window_opened event when the application shows its own file dialog instead: operate that window.",
             "inputSchema": {
                 "type": "object",
                 "required": ["condition", "timeout_ms"],

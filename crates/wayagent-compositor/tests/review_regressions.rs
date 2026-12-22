@@ -370,11 +370,13 @@ fn a_semantic_click_has_taken_effect_when_the_batch_returns() {
 }
 
 #[test]
-fn text_field_contents_are_shown_but_passwords_are_not() {
+fn tree_shows_values_and_tooltips_but_not_passwords_or_hidden_controls() {
     let d = Daemon::start("values", &["--notebook"]);
     let text = d.tree("w1").unwrap().compact_text;
     assert!(text.contains("value=\"visible-value\""), "{text}");
     assert!(!text.contains("hunter2"), "password leaked: {text}");
+    assert!(text.contains("button \"Rectangle Tool - Draw (R)\""), "{text}");
+    assert!(!text.contains("Hidden Button"), "{text}");
 }
 
 /// A window opening while the tree is read must not be covered by the returned revision.

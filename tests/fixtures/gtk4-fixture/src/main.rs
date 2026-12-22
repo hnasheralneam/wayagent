@@ -131,6 +131,10 @@ fn build_notebook_window(app: &Application) {
     let password = PasswordEntry::new();
     password.set_text("hunter2-secret");
     page.append(&password);
+    page.append(&Button::builder().icon_name("edit-copy").tooltip_text("Rectangle Tool\nDraw (R)").build());
+    let hidden = Button::with_label("Hidden Button");
+    hidden.set_visible(false);
+    page.append(&hidden);
     let notebook = Notebook::new();
     notebook.append_page(&page, Some(&Label::new(Some("Config"))));
     win.set_child(Some(&notebook));
