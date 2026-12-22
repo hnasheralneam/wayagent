@@ -37,10 +37,7 @@ impl Daemon {
         let mut daemon = Self { child, dir, app_pid: 0 };
         poll("ipc socket", || daemon.dir.join("wayagent.sock").exists().then_some(()));
 
-        let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../tests/fixtures/gtk4-fixture/target/debug/gtk4-fixture");
-        assert!(fixture.exists(), "build the gtk4-fixture first");
-        let mut cmd = vec![fixture.to_string_lossy().into_owned()];
+        let mut cmd = vec![fixture_path()];
         cmd.extend(fixture_args.iter().map(|a| a.to_string()));
         match daemon.call(ClientMessage::LaunchApp { cmd, env: Default::default() }) {
             ServerResponse::AppLaunched { pid } => daemon.app_pid = pid,
@@ -158,6 +155,13 @@ impl Drop for Daemon {
         let _ = self.child.wait();
         let _ = std::fs::remove_dir_all(&self.dir);
     }
+}
+
+fn fixture_path() -> String {
+    let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/fixtures/gtk4-fixture/target/debug/gtk4-fixture");
+    assert!(fixture.exists(), "build the gtk4-fixture first");
+    fixture.to_string_lossy().into_owned()
 }
 
 fn poll<T>(what: &str, mut f: impl FnMut() -> Option<T>) -> T {
@@ -352,4 +356,48 @@ fn controls_inside_a_notebook_page_are_hit() {
     let (x, y) = find(&trees[0].nodes, "High").unwrap().bbox.expect("bbox").center();
     d.act_ok(vec![click(x, y)]);
     poll("High checked by position", || checked("High").then_some(()));
+}
+
+/// GTK4 buttons act 250 ms after a semantic click; the reply must not come before that.
+#[test]
+fn a_semantic_click_has_taken_effect_when_the_batch_returns() {
+    let d = Daemon::start("click-delay", &["--popover"]);
+    d.act_ok(vec![click_ref(&d.find("Menu"))]);
+    d.wait_for_text("Popover Item");
+    d.act_ok(vec![click_ref(&d.find("Popover Item"))]);
+    let text = d.tree("w1").unwrap().compact_text;
+    assert!(text.contains("Clicked: Popover Item"), "{text}");
+}
+
+#[test]
+fn text_field_contents_are_shown_but_passwords_are_not() {
+    let d = Daemon::start("values", &["--notebook"]);
+    let text = d.tree("w1").unwrap().compact_text;
+    assert!(text.contains("value=\"visible-value\""), "{text}");
+    assert!(!text.contains("hunter2"), "password leaked: {text}");
+}
+
+/// A window opening while the tree is read must not be covered by the returned revision.
+#[test]
+fn state_does_not_vouch_for_a_window_it_does_not_list() {
+    let d = Daemon::start("state-race", &[]);
+    // The read also has to find a change of its own, which is what bumps the revision.
+    d.act_ok(vec![type_ref(&d.find("Document"), "changed", true)]);
+    d.signal_app("-STOP");
+    std::thread::scope(|scope| {
+        let state = scope.spawn(|| d.state());
+        std::thread::sleep(Duration::from_millis(150));
+        let cmd = vec![fixture_path(), "--new-instance".into()];
+        d.call(ClientMessage::LaunchApp { cmd, env: Default::default() });
+        // The new window maps while the first application is still not answering.
+        std::thread::sleep(Duration::from_millis(1300));
+        d.signal_app("-CONT");
+        let (rev, windows, _) = state.join().unwrap();
+        if windows.len() == 1 {
+            match d.act(rev, vec![click(5, 5)]) {
+                ServerResponse::Error { error } => assert_eq!(error.code, ErrorCode::ErrStaleState),
+                other => panic!("input accepted with an unseen window open: {other:?}"),
+            }
+        }
+    });
 }

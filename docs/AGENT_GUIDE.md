@@ -120,8 +120,14 @@ wayagent ctl wait '{"condition":{"condition":"portal_request"}}'
 ### Tabs & Multi-View UIs
 - When switching tabs (e.g., `GtkNotebook`), click the tab ref first, then call `desktop_state` again — newly revealed controls get fresh `ref_id`s and updated `bbox` coordinates.
 
+### Field contents
+- Text fields show up to 200 characters as `value="..."`. A longer field also has `value_len`. Password fields show only `value_len`; their contents are never read.
+
+### Windows blocked by a dialog
+- `desktop_state` lists every open window, even when you ask for one `window_id`. A window with `parent_window_id` is usually a dialog that blocks its parent: deal with it first, or input to the parent is ignored.
+
 ### `children_not_listed=N`
-- The element has too many children to list, such as the cells of a spreadsheet. Use the keyboard (type, `Tab`, `Return`, arrows) or a snapshot with `click_pos`.
+- The element has too many children to list, such as the cells of a spreadsheet, or is a submenu of a closed menu (open the menu to list it). Use the keyboard (type, `Tab`, `Return`, arrows) or a snapshot with `click_pos`.
 
 ### Pure Canvas / Zero-Accessibility Apps (`a11y_node_count < 3`)
 - If `desktop_state` returns `< 3` nodes (OpenGL, Vulkan, games, raw `GtkDrawingArea`), call:

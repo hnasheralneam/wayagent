@@ -460,17 +460,22 @@ async fn dispatch_message(
                 executed: 0,
                 dirty: None,
                 pending: Vec::new(),
+                click_done: false,
             };
+            let events = ctx.event_tx.subscribe();
             if let Err(mut error) = batch.run(actions).await {
                 error.executed_actions = Some(batch.executed);
                 return (ServerResponse::Error { error }, None);
             }
             let (new_rev, executed_actions) = (batch.rev, batch.executed);
+            let batch_click_done = batch.click_done;
             let mut last_dirty = batch.dirty;
 
             let mut settled = false;
             if let Some(wait_ms) = wait_settle_ms {
-                let mut rx = ctx.event_tx.subscribe();
+                // After a semantic click the response may already be drawn; otherwise only
+                // what happens from here on answers the last input.
+                let mut rx = if batch_click_done { events } else { ctx.event_tx.subscribe() };
                 let deadline = tokio::time::sleep(Duration::from_millis(wait_ms));
                 tokio::pin!(deadline);
                 loop {
@@ -931,12 +936,50 @@ async fn refresh_state(
     window_id: Option<String>,
     include_bboxes: bool,
 ) -> Result<(u64, Vec<WindowInfo>, Vec<A11yTree>), WireError> {
-    let (mut state_rev, mut windows) = list_windows(ctx, window_id).await?;
+    let mut attempt = 1;
+    loop {
+        let (listed_rev, listed) = list_windows(ctx, window_id.clone()).await?;
+        // Always list every window, so a dialog blocking the requested one is noticed.
+        let (listed_rev, listed) = match window_id {
+            Some(_) => list_windows(ctx, None).await?,
+            None => (listed_rev, listed),
+        };
+        let mut windows = listed.clone();
+        let (state_rev, trees, raced) =
+            crawl_windows(ctx, window_id.as_deref(), listed_rev, &mut windows, include_bboxes).await;
+        if !raced {
+            return Ok((state_rev, windows, trees));
+        }
+        // Something changed during the crawl. Returning the newest revision with this
+        // older view would let a batch through against a dialog the caller never saw.
+        if attempt == MAX_STATE_ATTEMPTS {
+            let (_, now) = list_windows(ctx, None).await?;
+            let ids = |w: &[WindowInfo]| w.iter().map(|w| w.window_id.clone()).collect::<Vec<_>>();
+            let same = ids(&now) == ids(&listed);
+            return Ok((if same { state_rev } else { listed_rev }, windows, trees));
+        }
+        attempt += 1;
+    }
+}
+
+/// Crawl the listed windows. Returns the revision after publishing their changes, and
+/// whether anything else bumped the revision meanwhile.
+async fn crawl_windows(
+    ctx: &Arc<IpcContext>,
+    only: Option<&str>,
+    mut state_rev: u64,
+    windows: &mut [WindowInfo],
+    include_bboxes: bool,
+) -> (u64, Vec<A11yTree>, bool) {
     let mut trees = Vec::new();
+    let mut raced = false;
     let Some(ref a11y) = ctx.a11y else {
-        return Ok((state_rev, windows, trees));
+        return (state_rev, trees, raced);
     };
-    for w in windows.iter_mut().filter(|w| !w.privacy_locked) {
+    for w in windows
+        .iter_mut()
+        .filter(|w| !w.privacy_locked && only.is_none_or(|id| id == w.window_id))
+    {
         let Ok((mut tree, changed)) = a11y
             .crawl_window(
                 &w.window_id,
@@ -966,6 +1009,7 @@ async fn refresh_state(
                     tree.compact_text
                         .replace_range(0..old_prefix.len(), &format!("# rev={new_rev} "));
                 }
+                raced |= new_rev != state_rev + 1;
                 state_rev = new_rev;
                 tree.state_rev = new_rev;
                 let _ = ctx.event_tx.send(ServerEvent::TreeChanged {
@@ -978,7 +1022,12 @@ async fn refresh_state(
         }
         trees.push(tree);
     }
-    Ok((state_rev, windows, trees))
+    let (tx, rx) = oneshot::channel();
+    let _ = ctx.cmd_tx.send(CompositorCommand::CheckRev { reply: tx });
+    if let Ok(now) = rx.await {
+        raced |= now != state_rev;
+    }
+    (state_rev, trees, raced)
 }
 
 async fn list_windows(
@@ -1109,6 +1158,12 @@ async fn finish_takeover(ctx: &Arc<IpcContext>, session_id: &str, reason: &str) 
     Some(state_rev)
 }
 
+/// GTK4 buttons play a 250 ms press animation before a semantic click takes effect.
+const SEMANTIC_CLICK_DELAY: Duration = Duration::from_millis(300);
+
+/// How often to retry a state read that raced with a window opening or closing.
+const MAX_STATE_ATTEMPTS: usize = 3;
+
 /// One `ExecuteBatch` in progress.
 struct Batch<'a> {
     ctx: &'a Arc<IpcContext>,
@@ -1119,6 +1174,8 @@ struct Batch<'a> {
     /// Compositor input not sent yet. The flag marks the step that completes a
     /// requested action, since one action can expand into several steps.
     pending: Vec<(Action, bool)>,
+    /// The batch ended with a semantic click that the application has had time to handle.
+    click_done: bool,
 }
 
 impl Batch<'_> {
@@ -1134,7 +1191,11 @@ impl Batch<'_> {
                 Action::ClickRef { ref_id, button } => {
                     let a11y = self.ready_for_semantic_action().await?;
                     match a11y.click_ref(self.window_id, &ref_id).await {
-                        Ok(ClickRefOutcome::ExecutedSemantically) => self.executed += 1,
+                        Ok(ClickRefOutcome::ExecutedSemantically) => {
+                            self.executed += 1;
+                            tokio::time::sleep(SEMANTIC_CLICK_DELAY).await;
+                            self.click_done = true;
+                        }
                         Ok(ClickRefOutcome::FallbackClickPos(x, y)) => {
                             self.pending.push((Action::ClickPos { x, y, button }, true));
                         }
@@ -1275,6 +1336,7 @@ impl Batch<'_> {
         if self.pending.is_empty() {
             return Ok(());
         }
+        self.click_done = false;
         let (steps, completes): (Vec<_>, Vec<_>) = self.pending.drain(..).unzip();
         let count = |n: usize| completes[..n].iter().filter(|c| **c).count();
         match send_batch_chunk(self.ctx, self.rev, self.window_id, steps).await {

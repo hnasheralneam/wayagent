@@ -597,6 +597,16 @@ impl WayAgentState {
         }
     }
 
+    pub fn window_not_found(&self, window_id: &str) -> String {
+        let open: Vec<String> = self
+            .windows
+            .values()
+            .filter(|w| !self.is_window_privacy_locked(&w.window_id))
+            .map(|w| format!("{} {:?}", w.window_id, w.title))
+            .collect();
+        format!("window {window_id} not found; open windows: [{}]", open.join(", "))
+    }
+
     pub fn handle_command(&mut self, cmd: CompositorCommand) {
         match cmd {
             CompositorCommand::GetState { window_id, reply } => {
@@ -613,7 +623,7 @@ impl WayAgentState {
                     } else {
                         let _ = reply.send(Err(WireError::new(
                             ErrorCode::ErrWindowNotFound,
-                            format!("window {wid} not found"),
+                            self.window_not_found(wid),
                         )));
                     }
                 } else {
@@ -677,7 +687,7 @@ impl WayAgentState {
                 if !self.windows.contains_key(&window_id) {
                     let _ = reply.send(Err(WireError::new(
                         ErrorCode::ErrWindowNotFound,
-                        format!("window {window_id} not found"),
+                        self.window_not_found(&window_id),
                     )));
                     return;
                 }
@@ -766,7 +776,7 @@ impl WayAgentState {
                 let Some(w) = self.windows.get(&window_id) else {
                     let _ = reply.send(Err(WireError::new(
                         ErrorCode::ErrWindowNotFound,
-                        format!("window {window_id} not found"),
+                        self.window_not_found(&window_id),
                     )));
                     return;
                 };

@@ -20,6 +20,8 @@ const MAX_NODES: usize = 1000;
 const MAX_VISITED_NODES: usize = 4000;
 /// Children listed per node, and the count beyond which asking for the list is unsafe.
 const MAX_CHILDREN: usize = 500;
+/// Longest text field contents shown to agents, in characters.
+const MAX_VALUE_CHARS: usize = 200;
 const MAX_LISTABLE_CHILDREN: usize = 10_000;
 const CRAWL_CONCURRENCY: usize = 16;
 const NODE_TIMEOUT: Duration = Duration::from_secs(2);
@@ -53,6 +55,8 @@ struct RawNode {
     name: String,
     states: Vec<String>,
     value_len: Option<usize>,
+    value: Option<String>,
+    showing: bool,
     bbox: Option<Rect>,
     actions: Vec<String>,
     omitted_children: Option<usize>,
@@ -370,8 +374,15 @@ impl A11yBridge {
             while let Ok(Some((parent, node))) =
                 tokio::time::timeout_at(deadline, fetched.next()).await
             {
-                let Some(node) = node else { continue };
+                let Some(mut node) = node else { continue };
                 let index = nodes.len();
+                // Submenus of closed menus can be most of an application's tree and push
+                // its visible controls over the node limit. They appear once opened.
+                let in_menu = parent.is_some_and(|p: usize| nodes[p].role == Role::Menu);
+                if node.role == Role::Menu && in_menu && !node.showing && !node.child_ids.is_empty() {
+                    node.omitted_children = Some(node.child_ids.len());
+                    node.child_ids.clear();
+                }
                 for child in &node.child_ids {
                     if seen.insert(child.clone()) {
                         next.push((Some(index), child.clone()));
@@ -404,6 +415,7 @@ impl A11yBridge {
         let role = role.ok()?;
         let state_set = state_set.unwrap_or_default();
         let interfaces = interfaces.unwrap_or_default();
+        let showing = state_set.contains(State::Showing);
         let child_count = child_count.map(|n| n.max(0) as usize).ok();
 
         let states = [
@@ -431,8 +443,8 @@ impl A11yBridge {
             let actions = proxy.get_actions().await.unwrap_or_default();
             actions.into_iter().map(|a| a.name).collect::<Vec<_>>()
         };
-        // Only the length: never leak password contents.
-        let value_len = async {
+        // Password contents are never read, only their length.
+        let value = async {
             let holds_text = matches!(
                 role,
                 Role::Text
@@ -442,9 +454,20 @@ impl A11yBridge {
                     | Role::SpinButton
             );
             if !holds_text || !interfaces.contains(Interface::Text) {
-                return None;
+                return (None, None);
             }
-            self.char_count(id).await.map(|n| n.max(0) as usize)
+            let Some(proxy) = proxy!(self, TextProxy, id) else {
+                return (None, None);
+            };
+            let Ok(len) = proxy.character_count().await else {
+                return (None, None);
+            };
+            let len = len.max(0) as usize;
+            if role == Role::PasswordText || len == 0 {
+                return (Some(len), None);
+            }
+            let text = proxy.get_text(0, len.min(MAX_VALUE_CHARS) as i32).await.ok();
+            (Some(len), text.map(|t| t.chars().take(MAX_VALUE_CHARS).collect::<String>()))
         };
         let children = async {
             match child_count {
@@ -454,7 +477,7 @@ impl A11yBridge {
                 _ => proxy.get_children().await.unwrap_or_default(),
             }
         };
-        let (actions, value_len, children) = tokio::join!(actions, value_len, children);
+        let (actions, (value_len, value), children) = tokio::join!(actions, value, children);
 
         let bbox = if interfaces.contains(Interface::Component)
             && (include_bboxes || !actions.is_empty() || value_len.is_some())
@@ -484,6 +507,8 @@ impl A11yBridge {
             name: name.unwrap_or_default(),
             states,
             value_len,
+            value,
+            showing,
             bbox,
             actions,
             omitted_children,
@@ -747,6 +772,7 @@ fn build_tree(
                 name: std::mem::take(&mut node.name),
                 states: std::mem::take(&mut node.states),
                 value_len: node.value_len,
+                value: node.value.take(),
                 // Refs keep the reported box: without the panels' boxes there is no correction,
                 // and the tree hash must not depend on whether boxes were requested.
                 bbox: node.bbox.filter(|_| include_bboxes).map(|b| Rect {
@@ -861,6 +887,11 @@ fn hash_nodes(
             hasher.update(b"len=");
             hasher.update(&len.to_le_bytes());
         }
+        if let Some(value) = &n.value {
+            hasher.update(b"value=");
+            hasher.update(value.as_bytes());
+            hasher.update(b"\0");
+        }
         // Other nodes only carry a bbox when the caller asked for one, and asking
         // must not look like a change.
         let interactive = !n.actions.is_empty() || n.value_len.is_some();
@@ -892,7 +923,12 @@ fn format_nodes(nodes: &[A11yNode], indent: usize, out: &mut String) {
             out.push(' ');
             out.push_str(st);
         }
-        if let Some(len) = n.value_len {
+        if let Some(value) = &n.value {
+            out.push_str(&format!(" value={value:?}"));
+        }
+        // Redundant next to a complete value.
+        let shown = n.value.as_ref().map(|v| v.chars().count());
+        if let Some(len) = n.value_len.filter(|len| shown != Some(*len)) {
             out.push_str(&format!(" value_len={len}"));
         }
         if let Some(b) = n.bbox {
@@ -917,6 +953,7 @@ mod tests {
             name: name.into(),
             states: vec!["enabled".into()],
             value_len: None,
+            value: None,
             bbox,
             actions: actions.into_iter().map(String::from).collect(),
             omitted_children: None,
@@ -1017,6 +1054,8 @@ mod tests {
             name: name.into(),
             states: vec![],
             value_len: None,
+            value: None,
+            showing: true,
             bbox: None,
             actions: vec![],
             omitted_children: None,

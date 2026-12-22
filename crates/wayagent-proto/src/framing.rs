@@ -358,8 +358,8 @@ mod tests {
 
     #[test]
     fn wait_ms_cap_enforced() {
-        assert!(Action::WaitMs { ms: 2000 }.validate().is_ok());
-        assert!(Action::WaitMs { ms: 2001 }.validate().is_err());
+        assert!(Action::WaitMs { ms: 10_000 }.validate().is_ok());
+        assert!(Action::WaitMs { ms: 10_001 }.validate().is_err());
     }
 
     #[test]
