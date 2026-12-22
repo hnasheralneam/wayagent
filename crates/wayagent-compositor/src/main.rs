@@ -234,6 +234,7 @@ fn main() -> Result<()> {
     });
 
     event_loop.run(None, &mut state, |state| {
+        state.popups.cleanup();
         let _ = state.display_handle.flush_clients();
     })?;
     info!("compositor event loop stopped");

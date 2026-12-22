@@ -1,7 +1,7 @@
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, watch};
 use wayagent_proto::ServerEvent;
 
 /// Maximum number of events kept for replay by `desktop_wait`.
@@ -19,6 +19,7 @@ const HISTORY_CAP: usize = 512;
 pub struct EventBus {
     tx: broadcast::Sender<ServerEvent>,
     history: Arc<Mutex<VecDeque<ServerEvent>>>,
+    commits: watch::Sender<()>,
 }
 
 impl EventBus {
@@ -27,7 +28,17 @@ impl EventBus {
         Self {
             tx,
             history: Arc::new(Mutex::new(VecDeque::new())),
+            commits: watch::Sender::new(()),
         }
+    }
+
+    /// Tell active `tree_changed` waits that some window content changed.
+    pub fn notify_commit(&self) {
+        self.commits.send_replace(());
+    }
+
+    pub fn subscribe_commits(&self) -> watch::Receiver<()> {
+        self.commits.subscribe()
     }
 
     /// Record + broadcast an event. Mirrors `broadcast::Sender::send` so

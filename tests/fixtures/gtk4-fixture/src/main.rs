@@ -5,11 +5,12 @@ use gtk4::glib;
 use gtk4::prelude::*;
 use gtk4::{
     Application, ApplicationWindow, Box as GtkBox, Button, DrawingArea, Entry, FileDialog, Label,
-    Orientation, Window,
+    MenuButton, Orientation, Popover, Window,
 };
 
 fn main() -> glib::ExitCode {
     let canvas_only = std::env::args().any(|a| a == "--canvas-only");
+    let popover = std::env::args().any(|a| a == "--popover");
     let app = Application::builder()
         .application_id("org.wayagent.Fixture")
         .build();
@@ -17,6 +18,8 @@ fn main() -> glib::ExitCode {
     app.connect_activate(move |app| {
         if canvas_only {
             build_canvas_window(app);
+        } else if popover {
+            build_popover_window(app);
         } else {
             build_standard_window(app);
         }
@@ -45,6 +48,47 @@ fn build_canvas_window(app: &Application) {
     });
 
     win.set_child(Some(&area));
+    win.present();
+}
+
+/// A menu button whose popover holds a large button and a second, nested popover.
+/// Sizes are fixed so tests can click by coordinate.
+fn build_popover_window(app: &Application) {
+    let win = ApplicationWindow::builder()
+        .application(app)
+        .title("wayagent-popover-fixture")
+        .default_width(1200)
+        .default_height(700)
+        .build();
+
+    let status = Label::new(Some("Clicked: none"));
+    let sized_button = |label: &'static str, w: i32, h: i32| {
+        let button = Button::with_label(label);
+        button.set_size_request(w, h);
+        let status = status.clone();
+        button.connect_clicked(move |_| status.set_text(&format!("Clicked: {label}")));
+        button
+    };
+
+    let nested = Popover::new();
+    nested.set_child(Some(&sized_button("Nested Item", 300, 100)));
+    let nested_menu = MenuButton::builder().label("More").popover(&nested).build();
+    nested_menu.set_size_request(500, 60);
+
+    let content = GtkBox::new(Orientation::Vertical, 0);
+    content.append(&sized_button("Popover Item", 500, 200));
+    content.append(&nested_menu);
+    let popover = Popover::new();
+    popover.set_child(Some(&content));
+    let menu = MenuButton::builder().label("Menu").popover(&popover).build();
+    menu.set_halign(gtk4::Align::Center);
+
+    let vbox = GtkBox::new(Orientation::Vertical, 0);
+    vbox.append(&menu);
+    status.set_vexpand(true);
+    status.set_valign(gtk4::Align::End);
+    vbox.append(&status);
+    win.set_child(Some(&vbox));
     win.present();
 }
 

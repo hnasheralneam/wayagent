@@ -1,21 +1,25 @@
 use std::time::Instant;
 
 use smithay::backend::renderer::utils::on_commit_buffer_handler;
-use smithay::desktop::{PopupKind, Window};
+use smithay::desktop::{
+    find_popup_root_surface, get_popup_toplevel_coords, PopupKeyboardGrab, PopupKind,
+    PopupPointerGrab, PopupUngrabStrategy, Window,
+};
+use smithay::input::pointer::Focus;
 use smithay::input::{Seat, SeatHandler, SeatState};
 use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel;
 use smithay::reexports::wayland_server::protocol::wl_buffer::WlBuffer;
 use smithay::reexports::wayland_server::protocol::wl_seat::WlSeat;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::reexports::wayland_server::{Client, Resource};
-use smithay::utils::Serial;
+use smithay::utils::{Rectangle, Serial};
 use smithay::wayland::buffer::BufferHandler;
 use smithay::wayland::compositor::{
     with_states, CompositorClientState, CompositorHandler, CompositorState, SurfaceAttributes,
 };
 use smithay::wayland::output::OutputHandler;
 use smithay::wayland::selection::data_device::{
-    ClientDndGrabHandler, DataDeviceHandler, DataDeviceState, ServerDndGrabHandler,
+    set_data_device_focus, ClientDndGrabHandler, DataDeviceHandler, DataDeviceState, ServerDndGrabHandler,
 };
 use smithay::wayland::selection::{SelectionHandler, SelectionTarget};
 use smithay::wayland::shell::xdg::{
@@ -30,7 +34,7 @@ use smithay::{
 use tracing::{info, warn};
 use wayagent_proto::{Rect, ServerEvent};
 
-use crate::state::{ClientState, WayAgentState, DEFAULT_OUTPUT_HEIGHT, DEFAULT_OUTPUT_WIDTH};
+use crate::state::{ClientState, ControlMode, WayAgentState, DEFAULT_OUTPUT_HEIGHT, DEFAULT_OUTPUT_WIDTH};
 
 pub fn surface_has_frame_callbacks(surface: &WlSurface) -> bool {
     with_states(surface, |states| {
@@ -54,6 +58,7 @@ impl CompositorHandler for WayAgentState {
 
     fn commit(&mut self, surface: &WlSurface) {
         on_commit_buffer_handler::<Self>(surface);
+        self.event_tx.notify_commit();
 
         // Extract damage & frame callback presence
         let (has_callbacks, damage_rects) = with_states(surface, |states| {
@@ -100,6 +105,8 @@ impl CompositorHandler for WayAgentState {
                     toplevel.with_pending_state(|s| {
                         s.size = Some((DEFAULT_OUTPUT_WIDTH, DEFAULT_OUTPUT_HEIGHT).into());
                         s.states.set(xdg_toplevel::State::Activated);
+                        // Fills its canvas: no shadow, so every toolkit reports the same coordinates.
+                        s.states.set(xdg_toplevel::State::Maximized);
                     });
                     toplevel.send_configure();
                 }
@@ -168,8 +175,14 @@ impl CompositorHandler for WayAgentState {
                     managed.settled = false;
                     any_meaningful = true;
                 } else {
+                    let origin = managed.window.geometry().loc;
                     for r in &damage_rects {
-                        if managed.record_damage(*r, now) {
+                        let on_canvas = Rect {
+                            x: r.x - origin.x,
+                            y: r.y - origin.y,
+                            ..*r
+                        };
+                        if managed.record_damage(on_canvas, now) {
                             any_meaningful = true;
                         }
                     }
@@ -193,7 +206,7 @@ impl CompositorHandler for WayAgentState {
         // Check popup commits and mark parent window dirty for rendering
         self.popups.commit(surface);
         if let Some(popup) = self.popups.find_popup(surface) {
-            if let Ok(root_surface) = smithay::desktop::find_popup_root_surface(&popup) {
+            if let Ok(root_surface) = find_popup_root_surface(&popup) {
                 for managed in self.windows.values_mut() {
                     if managed
                         .window
@@ -275,6 +288,8 @@ impl XdgShellHandler for WayAgentState {
         surface.with_pending_state(|s| {
             s.size = Some((DEFAULT_OUTPUT_WIDTH, DEFAULT_OUTPUT_HEIGHT).into());
             s.states.set(xdg_toplevel::State::Activated);
+            // Fills its canvas: no shadow, so every toolkit reports the same coordinates.
+            s.states.set(xdg_toplevel::State::Maximized);
         });
         surface.send_configure();
 
@@ -321,7 +336,8 @@ impl XdgShellHandler for WayAgentState {
         }
     }
 
-    fn new_popup(&mut self, surface: PopupSurface, _positioner: PositionerState) {
+    fn new_popup(&mut self, surface: PopupSurface, positioner: PositionerState) {
+        self.place_popup(&surface, positioner);
         if let Err(e) = self.popups.track_popup(PopupKind::Xdg(surface.clone())) {
             warn!(error = %e, "failed to track popup");
         }
@@ -330,8 +346,8 @@ impl XdgShellHandler for WayAgentState {
         let popup_id = format!("popup-{rev}");
         self.popup_ids
             .insert(surface.wl_surface().id(), popup_id.clone());
-        let parent_wid = surface
-            .get_parent_surface()
+        let parent_wid = find_popup_root_surface(&PopupKind::Xdg(surface.clone()))
+            .ok()
             .and_then(|p| {
                 self.windows
                     .values()
@@ -361,7 +377,41 @@ impl XdgShellHandler for WayAgentState {
         });
     }
 
-    fn grab(&mut self, _surface: PopupSurface, _seat: WlSeat, _serial: Serial) {}
+    fn grab(&mut self, surface: PopupSurface, _seat: WlSeat, serial: Serial) {
+        let popup = PopupKind::Xdg(surface);
+        let Ok(root) = find_popup_root_surface(&popup) else {
+            return;
+        };
+        let seat = self.seat.clone();
+        let mut grab = match self.popups.grab_popup(root.clone(), popup, &seat, serial) {
+            Ok(grab) => grab,
+            Err(e) => {
+                warn!(error = %e, "popup grab refused");
+                return;
+            }
+        };
+        let previous = grab.previous_serial().unwrap_or(serial);
+        let keyboard = seat.get_keyboard();
+        let pointer = seat.get_pointer();
+        let held_elsewhere = keyboard
+            .as_ref()
+            .is_some_and(|k| k.is_grabbed() && !k.has_grab(serial) && !k.has_grab(previous))
+            || pointer
+                .as_ref()
+                .is_some_and(|p| p.is_grabbed() && !p.has_grab(serial) && !p.has_grab(previous));
+        if held_elsewhere {
+            grab.ungrab(PopupUngrabStrategy::All);
+            return;
+        }
+        if let Some(keyboard) = keyboard {
+            keyboard.set_focus(self, grab.current_grab(), serial);
+            keyboard.set_grab(self, PopupKeyboardGrab::new(&grab), serial);
+        }
+        if let Some(pointer) = pointer {
+            pointer.set_grab(self, PopupPointerGrab::new(&grab), serial, Focus::Keep);
+        }
+        self.popup_grab = Some((root, grab));
+    }
 
     fn reposition_request(
         &mut self,
@@ -369,10 +419,7 @@ impl XdgShellHandler for WayAgentState {
         positioner: PositionerState,
         token: u32,
     ) {
-        surface.with_pending_state(|s| {
-            s.geometry = positioner.get_geometry();
-            s.positioner = positioner;
-        });
+        self.place_popup(&surface, positioner);
         surface.send_repositioned(token);
     }
 
@@ -411,6 +458,41 @@ impl XdgShellHandler for WayAgentState {
     }
 }
 
+impl WayAgentState {
+    /// During a takeover the clipboard may hold a secret the human copied, so only
+    /// the application they are using may see it.
+    fn may_use_clipboard(&self, client: &Client) -> bool {
+        match self.control_mode {
+            ControlMode::AgentControl => true,
+            ControlMode::HumanTakeover { locked_pid, .. } => client
+                .get_credentials(&self.display_handle)
+                .is_ok_and(|c| c.pid as u32 == locked_pid),
+        }
+    }
+
+    /// Position a popup, flipping or sliding it (as its positioner allows) to stay on the canvas.
+    fn place_popup(&self, surface: &PopupSurface, positioner: PositionerState) {
+        let popup = PopupKind::Xdg(surface.clone());
+        let managed = find_popup_root_surface(&popup).ok().and_then(|root| {
+            self.windows
+                .values()
+                .find(|w| w.window.toplevel().is_some_and(|t| t.wl_surface() == &root))
+        });
+        let geometry = match managed {
+            Some(w) => {
+                let mut canvas = Rectangle::from_size((w.width, w.height).into());
+                canvas.loc -= get_popup_toplevel_coords(&popup);
+                positioner.get_unconstrained_geometry(canvas)
+            }
+            None => positioner.get_geometry(),
+        };
+        surface.with_pending_state(|s| {
+            s.geometry = geometry;
+            s.positioner = positioner;
+        });
+    }
+}
+
 impl SeatHandler for WayAgentState {
     type KeyboardFocus = WlSurface;
     type PointerFocus = WlSurface;
@@ -420,7 +502,13 @@ impl SeatHandler for WayAgentState {
         &mut self.seat_state
     }
 
-    fn focus_changed(&mut self, _seat: &Seat<Self>, _focused: Option<&Self::KeyboardFocus>) {}
+    fn focus_changed(&mut self, seat: &Seat<Self>, focused: Option<&Self::KeyboardFocus>) {
+        // Clients are only offered the clipboard while they hold data-device focus.
+        let client = focused
+            .and_then(|surface| surface.client())
+            .filter(|client| self.may_use_clipboard(client));
+        set_data_device_focus(&self.display_handle, seat, client);
+    }
     fn cursor_image(
         &mut self,
         _seat: &Seat<Self>,
@@ -446,8 +534,13 @@ impl SelectionHandler for WayAgentState {
             .or(self.clipboard_text.as_deref())
         {
             let mut file = std::fs::File::from(fd);
-            use std::io::Write;
-            let _ = file.write_all(text.as_bytes());
+            let text = text.to_string();
+            // A slow reader must not block the compositor once the pipe is full.
+            std::thread::spawn(move || {
+                use std::io::Write;
+                let _ = file.write_all(text.as_bytes());
+            });
+            self.paste_delivered = true;
         }
     }
 }

@@ -1,12 +1,9 @@
 use anyhow::{anyhow, Result};
 use smithay::backend::allocator::Fourcc;
-use smithay::backend::renderer::element::surface::{
-    render_elements_from_surface_tree, WaylandSurfaceRenderElement,
-};
-use smithay::backend::renderer::element::{AsRenderElements, Kind};
+use smithay::backend::renderer::element::surface::WaylandSurfaceRenderElement;
+use smithay::backend::renderer::element::AsRenderElements;
 use smithay::backend::renderer::pixman::PixmanRenderer;
 use smithay::backend::renderer::{Bind, ExportMem};
-use smithay::desktop::PopupManager;
 use smithay::utils::{Buffer as BufferCoords, Point, Rectangle, Scale};
 use wayagent_proto::{ErrorCode, Rect, SnapshotRegion, WireError};
 
@@ -22,34 +19,12 @@ pub fn render_window(state: &mut WayAgentState, window_id: &str) -> Result<()> {
     let mut fb = state.renderer.bind(&mut managed.offscreen)?;
     let scale = Scale::from(1.0f64);
 
-    // Smithay's OutputDamageTracker draws elements front-to-back, so popups go first.
-    let mut elements: Vec<WaylandSurfaceRenderElement<PixmanRenderer>> = Vec::new();
-    if let Some(toplevel) = managed.window.toplevel() {
-        let toplevel_surface = toplevel.wl_surface();
-        let popups: Vec<_> = PopupManager::popups_for_surface(toplevel_surface).collect();
-        for (popup, popup_offset) in popups.into_iter().rev() {
-            let popup_geo = popup.geometry();
-            let loc: Point<i32, _> = Point::from((
-                popup_offset.x - popup_geo.loc.x,
-                popup_offset.y - popup_geo.loc.y,
-            ));
-            let popup_elems: Vec<WaylandSurfaceRenderElement<PixmanRenderer>> =
-                render_elements_from_surface_tree(
-                    &mut state.renderer,
-                    popup.wl_surface(),
-                    loc.to_physical(1),
-                    scale,
-                    1.0,
-                    Kind::Unspecified,
-                );
-            elements.extend(popup_elems);
-        }
-    }
-
-    let window_elems: Vec<WaylandSurfaceRenderElement<PixmanRenderer>> = managed
+    // The canvas starts at the window geometry, leaving client-drawn shadows outside,
+    // so pixels line up with AT-SPI window coordinates. Popups are included, topmost first.
+    let origin = Point::from((0, 0)) - managed.window.geometry().loc;
+    let elements: Vec<WaylandSurfaceRenderElement<PixmanRenderer>> = managed
         .window
-        .render_elements(&mut state.renderer, Point::from((0, 0)), scale, 1.0);
-    elements.extend(window_elems);
+        .render_elements(&mut state.renderer, origin.to_physical(1), scale, 1.0);
     tracing::debug!(window_id = %window_id, elem_count = elements.len(), "rendering virtual window");
 
     let _res = managed.damage_tracker.render_output(

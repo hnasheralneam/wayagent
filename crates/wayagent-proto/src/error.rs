@@ -24,6 +24,9 @@ pub struct WireError {
     pub current_rev: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fresh_tree: Option<String>,
+    /// How many actions of a batch ran before it was aborted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub executed_actions: Option<usize>,
 }
 
 impl WireError {
@@ -33,6 +36,7 @@ impl WireError {
             message: message.into(),
             current_rev: None,
             fresh_tree: None,
+            executed_actions: None,
         }
     }
 
@@ -42,6 +46,7 @@ impl WireError {
             message: format!("state_rev mismatch: expected {expected}, current {current_rev}"),
             current_rev: Some(current_rev),
             fresh_tree,
+            executed_actions: None,
         }
     }
 }

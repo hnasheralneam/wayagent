@@ -16,9 +16,9 @@ use wayagent_launcher::append_chromium_flags;
 use wayagent_portal::PortalManager;
 use wayagent_proto::framing::memfd_ipc;
 use wayagent_proto::{
-    encode_frame, validate_batch, Action, ClientMessage, ErrorCode, ImageFormat, ImagePayload,
-    ProtocolError, ServerEvent, ServerResponse, SnapshotRegion, WaitCondition, WireError,
-    MAX_FRAME_LEN, MAX_SETTLE_WAIT_MS, MAX_TAKEOVER_TIMEOUT_S, MAX_WAIT_FOR_MS,
+    encode_frame, validate_batch, A11yTree, Action, ClientMessage, ErrorCode, ImageFormat,
+    ImagePayload, ProtocolError, Rect, ServerEvent, ServerResponse, SnapshotRegion, WaitCondition, WindowInfo,
+    WireError, MAX_FRAME_LEN, MAX_SETTLE_WAIT_MS, MAX_TAKEOVER_TIMEOUT_S, MAX_WAIT_FOR_MS,
 };
 
 use crate::state::CompositorCommand;
@@ -328,98 +328,17 @@ async fn dispatch_message(
         ClientMessage::GetState {
             window_id,
             include_bboxes,
-        } => {
-            let (tx, rx) = oneshot::channel();
-            if ctx
-                .cmd_tx
-                .send(CompositorCommand::GetState {
-                    window_id,
-                    reply: tx,
-                })
-                .is_err()
-            {
-                return (
-                    ServerResponse::Error {
-                        error: WireError::new(ErrorCode::ErrInternal, "compositor channel closed"),
-                    },
-                    None,
-                );
-            }
-            match rx.await {
-                Ok(Ok((mut state_rev, mut windows))) => {
-                    let mut trees = Vec::new();
-                    if let Some(ref a11y) = ctx.a11y {
-                        for w in &mut windows {
-                            if w.privacy_locked {
-                                continue;
-                            }
-                            if let Ok((mut tree, changed)) = a11y
-                                .crawl_window(
-                                    &w.window_id,
-                                    w.pid,
-                                    &w.app_id,
-                                    &w.title,
-                                    w.width,
-                                    w.height,
-                                    state_rev,
-                                    include_bboxes,
-                                )
-                                .await
-                            {
-                                w.a11y_node_count = tree.node_count;
-                                if changed {
-                                    let (btx, brx) = oneshot::channel();
-                                    if ctx
-                                        .cmd_tx
-                                        .send(CompositorCommand::BumpRevFromA11y {
-                                            window_id: w.window_id.clone(),
-                                            node_count: tree.node_count,
-                                            reply: btx,
-                                        })
-                                        .is_ok()
-                                    {
-                                        if let Ok(new_rev) = brx.await {
-                                            let old_prefix = format!("# rev={state_rev} ");
-                                            let new_prefix = format!("# rev={new_rev} ");
-                                            state_rev = new_rev;
-                                            tree.state_rev = new_rev;
-                                            if tree.compact_text.starts_with(&old_prefix) {
-                                                tree.compact_text.replace_range(
-                                                    0..old_prefix.len(),
-                                                    &new_prefix,
-                                                );
-                                            }
-                                            let _ = ctx.event_tx.send(ServerEvent::TreeChanged {
-                                                state_rev: new_rev,
-                                                window_id: w.window_id.clone(),
-                                                hash: tree.hash.clone(),
-                                                compact_tree: tree.compact_text.clone(),
-                                            });
-                                        }
-                                    }
-                                }
-                                trees.push(tree);
-                            }
-                        }
-                    }
-                    (
-                        ServerResponse::State {
-                            state_rev,
-                            windows,
-                            trees,
-                        },
-                        None,
-                    )
-                }
-                Ok(Err(err)) => (ServerResponse::Error { error: err }, None),
-                Err(_) => (
-                    ServerResponse::Error {
-                        error: WireError::new(ErrorCode::ErrInternal, "compositor dropped reply"),
-                    },
-                    None,
-                ),
-            }
-        }
+        } => match refresh_state(ctx, window_id, include_bboxes).await {
+            Ok((state_rev, windows, trees)) => (
+                ServerResponse::State {
+                    state_rev,
+                    windows,
+                    trees,
+                },
+                None,
+            ),
+            Err(error) => (ServerResponse::Error { error }, None),
+        },
         ClientMessage::Snapshot {
             window_id,
             region,
@@ -533,194 +452,20 @@ async fn dispatch_message(
                 }
             }
 
-            // First check optimistic concurrency & takeover lock on compositor
-            match send_batch_chunk(ctx, expected_rev, &window_id, vec![]).await {
-                Ok(_) => {}
-                Err(err) => return (ServerResponse::Error { error: err }, None),
+            let mut batch = Batch {
+                ctx,
+                window_id: &window_id,
+                rev: expected_rev,
+                executed: 0,
+                dirty: None,
+                pending: Vec::new(),
+            };
+            if let Err(mut error) = batch.run(actions).await {
+                error.executed_actions = Some(batch.executed);
+                return (ServerResponse::Error { error }, None);
             }
-
-            let mut total_executed = 0usize;
-            let mut last_rev = expected_rev;
-            let mut last_dirty = None;
-            let mut current_chunk = Vec::new();
-
-            for act in actions {
-                match act {
-                    Action::WaitMs { ms } => {
-                        if !current_chunk.is_empty() {
-                            match send_batch_chunk(
-                                ctx,
-                                last_rev,
-                                &window_id,
-                                std::mem::take(&mut current_chunk),
-                            )
-                            .await
-                            {
-                                Ok((rev, n, dirty)) => {
-                                    last_rev = rev;
-                                    total_executed += n;
-                                    last_dirty = dirty;
-                                }
-                                Err(err) => return (ServerResponse::Error { error: err }, None),
-                            }
-                        }
-                        tokio::time::sleep(Duration::from_millis(ms)).await;
-                        total_executed += 1;
-                    }
-                    Action::ClickRef { ref_id, button } => {
-                        // Flush any prior compositor actions first
-                        if !current_chunk.is_empty() {
-                            match send_batch_chunk(
-                                ctx,
-                                last_rev,
-                                &window_id,
-                                std::mem::take(&mut current_chunk),
-                            )
-                            .await
-                            {
-                                Ok((rev, n, dirty)) => {
-                                    last_rev = rev;
-                                    total_executed += n;
-                                    last_dirty = dirty;
-                                }
-                                Err(err) => return (ServerResponse::Error { error: err }, None),
-                            }
-                        }
-                        let Some(ref a11y) = ctx.a11y else {
-                            return (
-                                ServerResponse::Error {
-                                    error: WireError::new(
-                                        ErrorCode::ErrInternal,
-                                        "AT-SPI2 bridge unavailable",
-                                    ),
-                                },
-                                None,
-                            );
-                        };
-                        match a11y.click_ref(&window_id, &ref_id).await {
-                            Ok(ClickRefOutcome::ExecutedSemantically) => {
-                                total_executed += 1;
-                            }
-                            Ok(ClickRefOutcome::FallbackClickPos(x, y)) => {
-                                current_chunk.push(Action::ClickPos { x, y, button });
-                            }
-                            Err(e) => {
-                                return (
-                                    ServerResponse::Error {
-                                        error: WireError::new(
-                                            ErrorCode::ErrRefNotFound,
-                                            e.to_string(),
-                                        ),
-                                    },
-                                    None,
-                                );
-                            }
-                        }
-                    }
-                    Action::TypeText {
-                        ref_id: Some(ref_id),
-                        text,
-                        replace,
-                        submit,
-                    } => {
-                        if !current_chunk.is_empty() {
-                            match send_batch_chunk(
-                                ctx,
-                                last_rev,
-                                &window_id,
-                                std::mem::take(&mut current_chunk),
-                            )
-                            .await
-                            {
-                                Ok((rev, n, dirty)) => {
-                                    last_rev = rev;
-                                    total_executed += n;
-                                    last_dirty = dirty;
-                                }
-                                Err(err) => return (ServerResponse::Error { error: err }, None),
-                            }
-                        }
-                        let Some(ref a11y) = ctx.a11y else {
-                            return (
-                                ServerResponse::Error {
-                                    error: WireError::new(
-                                        ErrorCode::ErrInternal,
-                                        "AT-SPI2 bridge unavailable",
-                                    ),
-                                },
-                                None,
-                            );
-                        };
-                        let mut done_semantically = false;
-                        match a11y.type_text_ref(&window_id, &ref_id, &text).await {
-                            Ok(true) => {
-                                done_semantically = true;
-                                total_executed += 1;
-                                if submit {
-                                    current_chunk.push(Action::PressKey {
-                                        keysym: "Return".into(),
-                                        modifiers: vec![],
-                                    });
-                                }
-                            }
-                            Ok(false) => {
-                                let Some(bbox) = a11y.ref_bbox(&window_id, &ref_id).await else {
-                                    return (
-                                        ServerResponse::Error {
-                                            error: WireError::new(
-                                                ErrorCode::ErrRefNotFound,
-                                                format!(
-                                                    "ref_id {ref_id} supports no semantic text input and has no bbox"
-                                                ),
-                                            ),
-                                        },
-                                        None,
-                                    );
-                                };
-                                let (cx, cy) = bbox.center();
-                                current_chunk.push(Action::ClickPos {
-                                    x: cx,
-                                    y: cy,
-                                    button: wayagent_proto::MouseButton::Left,
-                                });
-                            }
-                            Err(e) => {
-                                return (
-                                    ServerResponse::Error {
-                                        error: WireError::new(
-                                            ErrorCode::ErrRefNotFound,
-                                            e.to_string(),
-                                        ),
-                                    },
-                                    None,
-                                );
-                            }
-                        }
-                        if !done_semantically {
-                            current_chunk.push(Action::TypeText {
-                                ref_id: None,
-                                text,
-                                replace,
-                                submit,
-                            });
-                        }
-                    }
-                    other => {
-                        current_chunk.push(other);
-                    }
-                }
-            }
-
-            if !current_chunk.is_empty() {
-                match send_batch_chunk(ctx, last_rev, &window_id, current_chunk).await {
-                    Ok((rev, n, dirty)) => {
-                        last_rev = rev;
-                        total_executed += n;
-                        last_dirty = dirty;
-                    }
-                    Err(err) => return (ServerResponse::Error { error: err }, None),
-                }
-            }
+            let (new_rev, executed_actions) = (batch.rev, batch.executed);
+            let mut last_dirty = batch.dirty;
 
             let mut settled = false;
             if let Some(wait_ms) = wait_settle_ms {
@@ -778,10 +523,15 @@ async fn dispatch_message(
                 (None, None)
             };
 
+            let (tx, rx) = oneshot::channel();
+            let _ = ctx.cmd_tx.send(CompositorCommand::CheckRev { reply: tx });
+            let current_rev = rx.await.ok().filter(|rev| *rev != new_rev);
+
             (
                 ServerResponse::BatchResult {
-                    new_rev: last_rev,
-                    executed_actions: total_executed,
+                    new_rev,
+                    current_rev,
+                    executed_actions,
                     settled,
                     compact_tree: None,
                     dirty_rect: last_dirty,
@@ -915,28 +665,36 @@ async fn dispatch_message(
             // Subscribe first, then replay: an event sent in between lands in
             // either `rx` or the history, never in neither.
             let mut rx = ctx.event_tx.subscribe();
-            if !matches!(&condition, WaitCondition::PortalRequest) {
-                // Portals replay their own pending queue above; every other
-                // condition can match events that fired before this wait started.
-                for ev in ctx.event_tx.history().into_iter().rev() {
-                    if event_matches(&condition, &ev) {
-                        return (ServerResponse::WaitResult { matched: true, event: Some(ev) }, None);
+            if let Some(ev) = replay_event(ctx, &condition).await {
+                return (ServerResponse::WaitResult { matched: true, event: Some(ev) }, None);
+            }
+            let live = async {
+                loop {
+                    match rx.recv().await {
+                        Ok(ev) if event_matches(&condition, &ev) => return ev,
+                        Err(broadcast::error::RecvError::Closed) => std::future::pending().await,
+                        _ => {}
                     }
                 }
-            }
-            loop {
-                tokio::select! {
-                    _ = &mut deadline => {
-                        return (ServerResponse::WaitResult { matched: false, event: None }, None);
-                    }
-                    res = rx.recv() => {
-                        let Ok(ev) = res else { continue; };
-                        if event_matches(&condition, &ev) {
-                            return (ServerResponse::WaitResult { matched: true, event: Some(ev) }, None);
-                        }
-                    }
+            };
+            let crawl = async {
+                match &condition {
+                    WaitCondition::TreeChanged { window_id, .. } => watch_tree(ctx, window_id).await,
+                    _ => std::future::pending().await,
                 }
-            }
+            };
+            let event = tokio::select! {
+                ev = live => Some(ev),
+                _ = crawl => None,
+                _ = &mut deadline => None,
+            };
+            (
+                ServerResponse::WaitResult {
+                    matched: event.is_some(),
+                    event,
+                },
+                None,
+            )
         }
         ClientMessage::RespondPortal { request_id, result } => {
             let Some(ref portal) = ctx.portal else {
@@ -1160,6 +918,119 @@ async fn dispatch_message(
     }
 }
 
+/// Fetch windows and re-crawl their trees, bumping `state_rev` (and emitting
+/// `TreeChanged`) for every tree that differs from the previous crawl.
+async fn refresh_state(
+    ctx: &Arc<IpcContext>,
+    window_id: Option<String>,
+    include_bboxes: bool,
+) -> Result<(u64, Vec<WindowInfo>, Vec<A11yTree>), WireError> {
+    let (mut state_rev, mut windows) = list_windows(ctx, window_id).await?;
+    let mut trees = Vec::new();
+    let Some(ref a11y) = ctx.a11y else {
+        return Ok((state_rev, windows, trees));
+    };
+    for w in windows.iter_mut().filter(|w| !w.privacy_locked) {
+        let Ok((mut tree, changed)) = a11y
+            .crawl_window(
+                &w.window_id,
+                w.pid,
+                &w.app_id,
+                &w.title,
+                w.width,
+                w.height,
+                state_rev,
+                include_bboxes,
+            )
+            .await
+        else {
+            continue;
+        };
+        w.a11y_node_count = tree.node_count;
+        if changed {
+            let (btx, brx) = oneshot::channel();
+            let _ = ctx.cmd_tx.send(CompositorCommand::BumpRevFromA11y {
+                window_id: w.window_id.clone(),
+                node_count: tree.node_count,
+                reply: btx,
+            });
+            if let Ok(new_rev) = brx.await {
+                let old_prefix = format!("# rev={state_rev} ");
+                if tree.compact_text.starts_with(&old_prefix) {
+                    tree.compact_text
+                        .replace_range(0..old_prefix.len(), &format!("# rev={new_rev} "));
+                }
+                state_rev = new_rev;
+                tree.state_rev = new_rev;
+                let _ = ctx.event_tx.send(ServerEvent::TreeChanged {
+                    state_rev: new_rev,
+                    window_id: w.window_id.clone(),
+                    hash: tree.hash.clone(),
+                    compact_tree: tree.compact_text.clone(),
+                });
+            }
+        }
+        trees.push(tree);
+    }
+    Ok((state_rev, windows, trees))
+}
+
+async fn list_windows(
+    ctx: &IpcContext,
+    window_id: Option<String>,
+) -> Result<(u64, Vec<WindowInfo>), WireError> {
+    let (tx, rx) = oneshot::channel();
+    ctx.cmd_tx
+        .send(CompositorCommand::GetState {
+            window_id,
+            reply: tx,
+        })
+        .map_err(|_| WireError::new(ErrorCode::ErrInternal, "compositor channel closed"))?;
+    rx.await
+        .map_err(|_| WireError::new(ErrorCode::ErrInternal, "compositor dropped reply"))?
+}
+
+/// Find a past event that satisfies `condition` and still holds.
+async fn replay_event(ctx: &IpcContext, condition: &WaitCondition) -> Option<ServerEvent> {
+    let open_windows = match condition {
+        // Portals replay their own pending queue.
+        WaitCondition::PortalRequest => return None,
+        // Without a baseline revision, "changed" can only mean "from now on".
+        WaitCondition::TreeChanged { since_rev: None, .. } => return None,
+        WaitCondition::WindowOpened { .. } => list_windows(ctx, None).await.ok()?.1,
+        _ => Vec::new(),
+    };
+    ctx.event_tx.history().into_iter().rev().find(|ev| {
+        event_matches(condition, ev)
+            && match ev {
+                ServerEvent::WindowOpened { window_id, .. } => {
+                    open_windows.iter().any(|w| &w.window_id == window_id)
+                }
+                _ => true,
+            }
+    })
+}
+
+/// Re-crawl a window while someone waits for its tree to change; `refresh_state`
+/// emits the event. Never returns.
+async fn watch_tree(ctx: &Arc<IpcContext>, window_id: &str) {
+    const MIN_INTERVAL: Duration = Duration::from_millis(150);
+    // Accessibility changes are not always accompanied by a redraw.
+    const MAX_INTERVAL: Duration = Duration::from_secs(1);
+
+    let mut commits = ctx.event_tx.subscribe_commits();
+    loop {
+        commits.borrow_and_update();
+        let started = tokio::time::Instant::now();
+        // Detached, so that a wait ending mid-crawl cannot lose the change it found.
+        let (task_ctx, wid) = (ctx.clone(), window_id.to_string());
+        let _ = tokio::spawn(async move { refresh_state(&task_ctx, Some(wid), false).await }).await;
+        // Spend at most about half the time crawling, however large the tree is.
+        tokio::time::sleep(started.elapsed().max(MIN_INTERVAL)).await;
+        let _ = tokio::time::timeout(MAX_INTERVAL, commits.changed()).await;
+    }
+}
+
 async fn finish_takeover(ctx: &Arc<IpcContext>, session_id: &str, reason: &str) -> Option<u64> {
     let handle = {
         let mut slot = ctx.takeover.lock().await;
@@ -1230,6 +1101,196 @@ async fn finish_takeover(ctx: &Arc<IpcContext>, session_id: &str, reason: &str) 
     });
 
     Some(state_rev)
+}
+
+/// One `ExecuteBatch` in progress.
+struct Batch<'a> {
+    ctx: &'a Arc<IpcContext>,
+    window_id: &'a str,
+    rev: u64,
+    executed: usize,
+    dirty: Option<Rect>,
+    /// Compositor input not sent yet. The flag marks the step that completes a
+    /// requested action, since one action can expand into several steps.
+    pending: Vec<(Action, bool)>,
+}
+
+impl Batch<'_> {
+    async fn run(&mut self, actions: Vec<Action>) -> Result<(), WireError> {
+        self.check().await?;
+        for action in actions {
+            match action {
+                Action::WaitMs { ms } => {
+                    self.flush().await?;
+                    tokio::time::sleep(Duration::from_millis(ms)).await;
+                    self.executed += 1;
+                }
+                Action::ClickRef { ref_id, button } => {
+                    let a11y = self.ready_for_semantic_action().await?;
+                    match a11y.click_ref(self.window_id, &ref_id).await {
+                        Ok(ClickRefOutcome::ExecutedSemantically) => self.executed += 1,
+                        Ok(ClickRefOutcome::FallbackClickPos(x, y)) => {
+                            self.pending.push((Action::ClickPos { x, y, button }, true));
+                        }
+                        Err(e) => {
+                            return Err(WireError::new(ErrorCode::ErrRefNotFound, e.to_string()))
+                        }
+                    }
+                }
+                Action::TypeText {
+                    ref_id: Some(ref_id),
+                    text,
+                    replace,
+                    submit,
+                } => self.type_into_ref(&ref_id, text, replace, submit).await?,
+                Action::TypeText {
+                    ref_id: None,
+                    text,
+                    replace,
+                    submit,
+                } => self.type_into_focus(text, replace, submit).await?,
+                other => self.pending.push((other, true)),
+            }
+        }
+        self.flush().await
+    }
+
+    async fn type_into_ref(
+        &mut self,
+        ref_id: &str,
+        text: String,
+        replace: bool,
+        submit: bool,
+    ) -> Result<(), WireError> {
+        let a11y = self.ready_for_semantic_action().await?;
+        let typed = a11y
+            .type_text_ref(self.window_id, ref_id, &text, replace)
+            .await
+            .map_err(|e| WireError::new(ErrorCode::ErrRefNotFound, e.to_string()))?;
+        if typed {
+            if submit {
+                self.pending.push((press("Return", vec![]), true));
+            } else {
+                self.executed += 1;
+            }
+            return Ok(());
+        }
+
+        let Some(bbox) = a11y.ref_bbox(self.window_id, ref_id).await else {
+            return Err(WireError::new(
+                ErrorCode::ErrRefNotFound,
+                format!("ref_id {ref_id} supports no semantic text input and has no bbox"),
+            ));
+        };
+        let (x, y) = bbox.center();
+        let click = Action::ClickPos {
+            x,
+            y,
+            button: wayagent_proto::MouseButton::Left,
+        };
+        self.pending.push((click, false));
+        if !replace {
+            // The click leaves the caret mid-text; append at the end instead.
+            self.pending
+                .push((press("End", vec![wayagent_proto::Modifier::Ctrl]), false));
+        }
+        self.type_into_focus(text, replace, submit).await
+    }
+
+    /// Type through the compositor. Long or non-ASCII text is pasted, which the
+    /// application completes asynchronously, so wait for it: later input would
+    /// otherwise overtake the text or replace the clipboard under it.
+    async fn type_into_focus(
+        &mut self,
+        text: String,
+        replace: bool,
+        submit: bool,
+    ) -> Result<(), WireError> {
+        let pasted = crate::input::types_via_clipboard(&text);
+        let typing = Action::TypeText {
+            ref_id: None,
+            text,
+            replace,
+            submit: submit && !pasted,
+        };
+        self.pending.push((typing, !(pasted && submit)));
+        if !pasted {
+            return Ok(());
+        }
+        self.flush().await?;
+        self.wait_for_paste().await?;
+        if submit {
+            self.pending.push((press("Return", vec![]), true));
+        }
+        Ok(())
+    }
+
+    async fn wait_for_paste(&self) -> Result<(), WireError> {
+        let deadline = tokio::time::Instant::now()
+            + Duration::from_millis(crate::input::PASTE_TIMEOUT_MS);
+        while tokio::time::Instant::now() < deadline {
+            let (tx, rx) = oneshot::channel();
+            let _ = self
+                .ctx
+                .cmd_tx
+                .send(CompositorCommand::PasteDelivered { reply: tx });
+            if rx.await.unwrap_or(false) {
+                // Fetched; leave the application a moment to insert it.
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                return Ok(());
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        Err(WireError::new(
+            ErrorCode::ErrTimeout,
+            "the application did not accept the pasted text; is a text field focused?",
+        ))
+    }
+
+    /// Accessibility actions bypass the compositor's own revision and takeover
+    /// checks, so repeat them right before each one. The application can still
+    /// open a window between this check and the D-Bus call.
+    async fn ready_for_semantic_action(&mut self) -> Result<A11yBridge, WireError> {
+        self.flush().await?;
+        self.check().await?;
+        self.ctx
+            .a11y
+            .clone()
+            .ok_or_else(|| WireError::new(ErrorCode::ErrInternal, "AT-SPI2 bridge unavailable"))
+    }
+
+    async fn check(&self) -> Result<(), WireError> {
+        send_batch_chunk(self.ctx, self.rev, self.window_id, vec![])
+            .await
+            .map(|_| ())
+    }
+
+    async fn flush(&mut self) -> Result<(), WireError> {
+        if self.pending.is_empty() {
+            return Ok(());
+        }
+        let (steps, completes): (Vec<_>, Vec<_>) = self.pending.drain(..).unzip();
+        let count = |n: usize| completes[..n].iter().filter(|c| **c).count();
+        match send_batch_chunk(self.ctx, self.rev, self.window_id, steps).await {
+            Ok((rev, ran, dirty)) => {
+                self.rev = rev;
+                self.executed += count(ran);
+                self.dirty = dirty;
+                Ok(())
+            }
+            Err(e) => {
+                self.executed += count(e.executed_actions.unwrap_or(0));
+                Err(e)
+            }
+        }
+    }
+}
+
+fn press(keysym: &str, modifiers: Vec<wayagent_proto::Modifier>) -> Action {
+    Action::PressKey {
+        keysym: keysym.into(),
+        modifiers,
+    }
 }
 
 async fn send_batch_chunk(

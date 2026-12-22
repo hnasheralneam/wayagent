@@ -7,10 +7,11 @@ use calloop::{LoopHandle, RegistrationToken};
 use smithay::backend::renderer::damage::OutputDamageTracker;
 use smithay::backend::renderer::pixman::PixmanRenderer;
 use smithay::backend::renderer::Offscreen;
-use smithay::desktop::{PopupManager, Space, Window};
+use smithay::desktop::{PopupGrab, PopupManager, Space, Window};
 use smithay::input::{Seat, SeatState};
 use smithay::output::{Mode, Output, PhysicalProperties, Subpixel};
 use smithay::reexports::wayland_server::backend::{GlobalId, ObjectId};
+use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::reexports::wayland_server::DisplayHandle;
 use smithay::utils::{Buffer as BufferCoords, Point, Size, Transform};
 use smithay::wayland::compositor::{CompositorClientState, CompositorState};
@@ -181,6 +182,9 @@ pub enum CompositorCommand {
     CheckRev {
         reply: oneshot::Sender<u64>,
     },
+    PasteDelivered {
+        reply: oneshot::Sender<bool>,
+    },
     CheckSettled {
         window_id: String,
         quiet_ms: u64,
@@ -231,6 +235,8 @@ pub struct WayAgentState {
 
     pub windows: BTreeMap<String, ManagedWindow>,
     pub popup_ids: HashMap<ObjectId, String>,
+    /// Root toplevel and grab of the currently open menu/popover chain.
+    pub popup_grab: Option<(WlSurface, PopupGrab<WayAgentState>)>,
     pub next_window_idx: usize,
     pub state_rev: u64,
     pub start_time: Instant,
@@ -244,6 +250,8 @@ pub struct WayAgentState {
     pub event_tx: crate::events::EventBus,
     pub clipboard_text: Option<String>,
     pub pending_paste_text: Option<String>,
+    /// The focused application has fetched the latest pasted text.
+    pub paste_delivered: bool,
     pub serial_counter: u32,
 }
 
@@ -319,6 +327,7 @@ impl WayAgentState {
             _default_output: default_output,
             windows: BTreeMap::new(),
             popup_ids: HashMap::new(),
+            popup_grab: None,
             next_window_idx: 0,
             state_rev: 1,
             start_time: Instant::now(),
@@ -330,6 +339,7 @@ impl WayAgentState {
             event_tx,
             clipboard_text: None,
             pending_paste_text: None,
+            paste_delivered: false,
             serial_counter: 1,
         })
     }
@@ -686,7 +696,8 @@ impl WayAgentState {
 
                 let mut executed = 0usize;
                 for act in actions {
-                    if let Err(e) = crate::input::execute_action(self, &window_id, &act) {
+                    if let Err(mut e) = crate::input::execute_action(self, &window_id, &act) {
+                        e.executed_actions = Some(executed);
                         let _ = reply.send(Err(e));
                         return;
                     }
@@ -703,6 +714,9 @@ impl WayAgentState {
             }
             CompositorCommand::CheckRev { reply } => {
                 let _ = reply.send(self.state_rev);
+            }
+            CompositorCommand::PasteDelivered { reply } => {
+                let _ = reply.send(self.paste_delivered);
             }
             CompositorCommand::CheckSettled {
                 window_id,
@@ -782,6 +796,11 @@ impl WayAgentState {
                     }
                 };
                 self.control_mode = ControlMode::AgentControl;
+                // Clipboard access was decided under takeover rules; the next action refocuses.
+                if let Some(kbd) = self.seat.get_keyboard() {
+                    let serial = self.next_serial();
+                    kbd.set_focus(self, None, serial);
+                }
                 // Clear transient clipboard buffer on takeover exit
                 self.clipboard_text = None;
                 self.pending_paste_text = None;

@@ -8,7 +8,7 @@ use atspi::proxy::component::ComponentProxy;
 use atspi::proxy::editable_text::EditableTextProxy;
 use atspi::proxy::text::TextProxy;
 use atspi::{CoordType, Interface, Role, State};
-use tokio::sync::RwLock;
+use tokio::sync::{Mutex, RwLock};
 use tracing::{debug, info};
 use wayagent_proto::{A11yNode, A11yTree, Rect};
 use zbus::Connection;
@@ -67,6 +67,8 @@ pub struct A11yBridge {
     identity_to_ref: Arc<RwLock<HashMap<(String, String, String), String>>>,
     next_ref_seq: Arc<RwLock<HashMap<String, usize>>>,
     last_hashes: Arc<RwLock<HashMap<String, String>>>,
+    /// Serializes crawls of one window so concurrent callers cannot hand out clashing refs.
+    crawl_locks: Arc<Mutex<HashMap<String, Arc<Mutex<()>>>>>,
 }
 
 impl A11yBridge {
@@ -84,6 +86,7 @@ impl A11yBridge {
             identity_to_ref: Arc::new(RwLock::new(HashMap::new())),
             next_ref_seq: Arc::new(RwLock::new(HashMap::new())),
             last_hashes: Arc::new(RwLock::new(HashMap::new())),
+            crawl_locks: Arc::default(),
         })
     }
 
@@ -113,6 +116,15 @@ impl A11yBridge {
         state_rev: u64,
         include_bboxes: bool,
     ) -> Result<(A11yTree, bool)> {
+        let window_lock = self
+            .crawl_locks
+            .lock()
+            .await
+            .entry(window_id.to_string())
+            .or_default()
+            .clone();
+        let _crawling = window_lock.lock().await;
+
         if self.is_pid_locked(pid).await {
             return Err(anyhow!("pid {pid} is behind privacy curtain"));
         }
@@ -562,9 +574,15 @@ impl A11yBridge {
         ))
     }
 
-    /// Execute semantic text replacement via `EditableText::SetTextContents`.
+    /// Replace the text of `ref_id`, or append to it, via the `EditableText` interface.
     /// Returns `Ok(true)` if executed semantically, `Ok(false)` to fall back to compositor typing.
-    pub async fn type_text_ref(&self, window_id: &str, ref_id: &str, text: &str) -> Result<bool> {
+    pub async fn type_text_ref(
+        &self,
+        window_id: &str,
+        ref_id: &str,
+        text: &str,
+        replace: bool,
+    ) -> Result<bool> {
         let resolved = self
             .ref_table
             .read()
@@ -591,13 +609,41 @@ impl A11yBridge {
             .and_then(|b| b.path(resolved.object_path.as_str()))
         {
             if let Ok(ep) = eb.build().await {
-                if let Ok(true) = ep.set_text_contents(text).await {
-                    debug!(%ref_id, len = text.len(), "executed semantic EditableText::SetTextContents");
+                let done = if replace {
+                    ep.set_text_contents(text).await.unwrap_or(false)
+                } else {
+                    match self.char_count(&resolved).await {
+                        // Toolkits disagree on whether the length is bytes or characters,
+                        // so only ASCII is unambiguous.
+                        Some(end) if text.is_ascii() => ep
+                            .insert_text(end, text, text.len() as i32)
+                            .await
+                            .unwrap_or(false),
+                        _ => false,
+                    }
+                };
+                if done {
+                    debug!(%ref_id, len = text.len(), replace, "executed semantic text edit");
                     return Ok(true);
                 }
             }
         }
         Ok(false)
+    }
+
+    async fn char_count(&self, node: &ResolvedRef) -> Option<i32> {
+        TextProxy::builder(&self.conn)
+            .destination(node.bus_name.as_str())
+            .ok()?
+            .path(node.object_path.as_str())
+            .ok()?
+            .cache_properties(zbus::proxy::CacheProperties::No)
+            .build()
+            .await
+            .ok()?
+            .character_count()
+            .await
+            .ok()
     }
 
     pub async fn ref_bbox(&self, window_id: &str, ref_id: &str) -> Option<Rect> {
@@ -692,7 +738,11 @@ fn hash_nodes(
             hasher.update(b"len=");
             hasher.update(&len.to_le_bytes());
         }
-        if let Some(b) = n.bbox.or_else(|| resolved.and_then(|r| r.bbox)) {
+        // Other nodes only carry a bbox when the caller asked for one, and asking
+        // must not look like a change.
+        let interactive = !n.actions.is_empty() || n.value_len.is_some();
+        let bbox = n.bbox.or_else(|| resolved.and_then(|r| r.bbox));
+        if let Some(b) = bbox.filter(|_| interactive) {
             hasher.update(b"bbox=");
             hasher.update(&b.x.to_le_bytes());
             hasher.update(&b.y.to_le_bytes());

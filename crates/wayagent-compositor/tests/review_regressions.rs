@@ -1,0 +1,300 @@
+//! Regressions for batch staleness, popup input/rendering, append typing and
+//! `desktop_wait` semantics. Every test drives a real daemon and GTK4 app.
+
+use std::os::fd::AsRawFd;
+use std::os::unix::net::UnixStream;
+use std::path::PathBuf;
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+
+use wayagent_proto::framing::memfd_ipc;
+use wayagent_proto::{
+    encode_frame, A11yNode, A11yTree, Action, ClientMessage, ErrorCode, MouseButton,
+    ServerResponse, SnapshotRegion, WaitCondition, WindowInfo,
+};
+
+struct Daemon {
+    child: Child,
+    dir: PathBuf,
+    app_pid: u32,
+}
+
+impl Daemon {
+    /// Start a daemon plus fixture and wait until its tree stops changing.
+    fn start(tag: &str, fixture_args: &[&str]) -> Self {
+        let dir = PathBuf::from(format!("/tmp/wayagent-rev-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let child = Command::new(env!("CARGO_BIN_EXE_wayagentd"))
+            .arg("--runtime-dir")
+            .arg(&dir)
+            .env_remove("DISPLAY")
+            .env_remove("WAYLAND_DISPLAY")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn wayagentd");
+        let mut daemon = Self { child, dir, app_pid: 0 };
+        poll("ipc socket", || daemon.dir.join("wayagent.sock").exists().then_some(()));
+
+        let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/fixtures/gtk4-fixture/target/debug/gtk4-fixture");
+        assert!(fixture.exists(), "build the gtk4-fixture first");
+        let mut cmd = vec![fixture.to_string_lossy().into_owned()];
+        cmd.extend(fixture_args.iter().map(|a| a.to_string()));
+        match daemon.call(ClientMessage::LaunchApp { cmd, env: Default::default() }) {
+            ServerResponse::AppLaunched { pid } => daemon.app_pid = pid,
+            other => panic!("launch failed: {other:?}"),
+        }
+        poll("fixture tree", || (daemon.tree("w1")?.node_count > 3).then_some(()));
+        daemon.stable_rev();
+        daemon
+    }
+
+    fn call_with_image(&self, msg: ClientMessage) -> (ServerResponse, Option<Vec<u8>>) {
+        let sock = UnixStream::connect(self.dir.join("wayagent.sock")).expect("connect");
+        let frame = encode_frame(&msg).unwrap();
+        memfd_ipc::send_frame_with_fd(sock.as_raw_fd(), &frame, None).unwrap();
+        let (payload, fd) = memfd_ipc::recv_frame_with_fd(sock.as_raw_fd()).unwrap();
+        let image = fd.map(|fd| {
+            use std::io::{Read, Seek};
+            let mut file = std::fs::File::from(fd);
+            file.rewind().unwrap();
+            let mut bytes = Vec::new();
+            file.read_to_end(&mut bytes).unwrap();
+            bytes
+        });
+        (serde_json::from_slice(&payload).unwrap(), image)
+    }
+
+    fn call(&self, msg: ClientMessage) -> ServerResponse {
+        self.call_with_image(msg).0
+    }
+
+    fn state(&self) -> (u64, Vec<WindowInfo>, Vec<A11yTree>) {
+        match self.call(ClientMessage::GetState { window_id: None, include_bboxes: false }) {
+            ServerResponse::State { state_rev, windows, trees } => (state_rev, windows, trees),
+            other => panic!("expected state, got {other:?}"),
+        }
+    }
+
+    fn tree(&self, window_id: &str) -> Option<A11yTree> {
+        self.state().2.into_iter().find(|t| t.window_id == window_id)
+    }
+
+    fn stable_rev(&self) -> u64 {
+        let mut last = (0, Instant::now());
+        poll("stable state_rev", || {
+            let rev = self.state().0;
+            if rev != last.0 {
+                last = (rev, Instant::now());
+            }
+            (last.1.elapsed() > Duration::from_millis(500)).then_some(rev)
+        })
+    }
+
+    fn find(&self, name: &str) -> A11yNode {
+        fn walk<'a>(nodes: &'a [A11yNode], name: &str) -> Option<&'a A11yNode> {
+            nodes.iter().find_map(|n| {
+                if n.name == name && n.role != "label" {
+                    return Some(n);
+                }
+                walk(&n.children, name)
+            })
+        }
+        let tree = self.tree("w1").expect("w1 tree");
+        walk(&tree.nodes, name)
+            .unwrap_or_else(|| panic!("no {name:?} in {}", tree.compact_text))
+            .clone()
+    }
+
+    fn act(&self, rev: u64, actions: Vec<Action>) -> ServerResponse {
+        self.call(ClientMessage::ExecuteBatch {
+            expected_rev: rev,
+            window_id: "w1".into(),
+            actions,
+            wait_settle_ms: None,
+            return_dirty_crop: false,
+        })
+    }
+
+    fn act_ok(&self, actions: Vec<Action>) {
+        let resp = self.act(self.stable_rev(), actions);
+        assert!(matches!(resp, ServerResponse::BatchResult { .. }), "{resp:?}");
+    }
+
+    fn wait(&self, condition: WaitCondition, timeout_ms: u64) -> bool {
+        match self.call(ClientMessage::WaitFor { condition, timeout_ms }) {
+            ServerResponse::WaitResult { matched, .. } => matched,
+            other => panic!("expected wait result, got {other:?}"),
+        }
+    }
+
+    fn signal_app(&self, signal: &str) {
+        let status = Command::new("kill")
+            .args([signal, &self.app_pid.to_string()])
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
+
+    fn wait_for_text(&self, text: &str) {
+        poll(text, || self.tree("w1")?.compact_text.contains(text).then_some(()));
+    }
+
+    fn snapshot(&self) -> image::RgbaImage {
+        let (_, bytes) = self.call_with_image(ClientMessage::Snapshot {
+            window_id: "w1".into(),
+            region: SnapshotRegion::Full,
+            grid_overlay: false,
+        });
+        image::load_from_memory(&bytes.expect("image fd")).unwrap().to_rgba8()
+    }
+}
+
+impl Drop for Daemon {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+fn poll<T>(what: &str, mut f: impl FnMut() -> Option<T>) -> T {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        if let Some(v) = f() {
+            return v;
+        }
+        assert!(Instant::now() < deadline, "timed out waiting for {what}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+fn click(x: i32, y: i32) -> Action {
+    Action::ClickPos { x, y, button: MouseButton::Left }
+}
+
+fn click_ref(node: &A11yNode) -> Action {
+    Action::ClickRef { ref_id: node.ref_id.clone(), button: MouseButton::Left }
+}
+
+fn type_ref(node: &A11yNode, text: &str, replace: bool) -> Action {
+    Action::TypeText {
+        ref_id: Some(node.ref_id.clone()),
+        text: text.into(),
+        replace,
+        submit: false,
+    }
+}
+
+#[test]
+fn modal_opening_mid_batch_stops_semantic_actions() {
+    for typing in [false, true] {
+        let d = Daemon::start("stale", &[]);
+        let target = d.find(if typing { "Document" } else { "Save" });
+        let rev = d.stable_rev();
+        let action = if typing { type_ref(&target, "oops", true) } else { click_ref(&target) };
+        let resp = std::thread::scope(|s| {
+            s.spawn(|| {
+                std::thread::sleep(Duration::from_millis(400));
+                d.signal_app("-USR1");
+            });
+            d.act(rev, vec![Action::WaitMs { ms: 1500 }, action])
+        });
+        match resp {
+            ServerResponse::Error { error } => {
+                assert_eq!(error.code, ErrorCode::ErrStaleState);
+                assert!(error.current_rev.unwrap() > rev);
+                assert_eq!(error.executed_actions, Some(1), "only the wait ran");
+            }
+            other => panic!("expected ERR_STALE_STATE, got {other:?}"),
+        }
+        if typing {
+            assert_eq!(d.find("Document").value_len, Some("initial-content".len()));
+        } else {
+            assert!(!d.wait(WaitCondition::PortalRequest, 500), "Save must not have fired");
+        }
+    }
+}
+
+#[test]
+fn popovers_are_drawn_once_and_receive_pointer_input() {
+    let d = Daemon::start("popover", &["--popover"]);
+    d.act_ok(vec![click(640, 56)]);
+    d.stable_rev();
+
+    // Centered 500px content plus a thin frame; a second copy used to stick out ~14px.
+    let img = d.snapshot();
+    let background = img.get_pixel(1100, 200);
+    assert_ne!(img.get_pixel(640, 200), background, "popover not visible");
+    let covered = (0..1280).filter(|x| img.get_pixel(*x, 200) != background).count();
+    assert!((500..=530).contains(&covered), "popover covers {covered}px");
+
+    d.act_ok(vec![click(640, 200)]);
+    d.wait_for_text("Clicked: Popover Item");
+
+    d.act_ok(vec![click(640, 325)]);
+    d.stable_rev();
+    d.act_ok(vec![click(640, 425)]);
+    d.wait_for_text("Clicked: Nested Item");
+}
+
+#[test]
+fn replace_false_appends_to_existing_text() {
+    let d = Daemon::start("append", &[]);
+    let entry = d.find("Document");
+    d.act_ok(vec![type_ref(&entry, "XY", false)]);
+    d.stable_rev();
+    assert_eq!(d.find("Document").value_len, Some("initial-contentXY".len()));
+
+    // Non-ASCII takes the keyboard/clipboard fallback and must append as well.
+    d.act_ok(vec![type_ref(&entry, "é", false)]);
+    poll("non-ASCII append", || {
+        (d.find("Document").value_len == Some("initial-contentXY".len() + 1)).then_some(())
+    });
+
+    // Two pastes in one batch must both arrive, in order, before the key that follows.
+    let paste = |text: &str, replace| Action::TypeText {
+        ref_id: None,
+        text: text.into(),
+        replace,
+        submit: false,
+    };
+    let backspace = Action::PressKey { keysym: "BackSpace".into(), modifiers: vec![] };
+    d.act_ok(vec![paste("twenty characters...", true), paste("and thirty characters more ...", false), backspace]);
+    d.stable_rev();
+    assert_eq!(d.find("Document").value_len, Some(49));
+
+    d.act_ok(vec![type_ref(&entry, "new", true)]);
+    d.stable_rev();
+    assert_eq!(d.find("Document").value_len, Some(3));
+}
+
+#[test]
+fn tree_changed_wait_needs_no_other_poller() {
+    let d = Daemon::start("tree", &[]);
+    let entry = d.find("Document");
+    let rev = d.stable_rev();
+    let wait = |ms| {
+        d.wait(WaitCondition::TreeChanged { window_id: "w1".into(), since_rev: Some(rev) }, ms)
+    };
+    assert!(!wait(1500), "nothing changed yet");
+    std::thread::scope(|s| {
+        s.spawn(|| {
+            std::thread::sleep(Duration::from_millis(400));
+            d.act(rev, vec![type_ref(&entry, "changed", true)])
+        });
+        assert!(wait(5000), "change during the wait was missed");
+    });
+}
+
+#[test]
+fn window_opened_ignores_windows_that_have_closed() {
+    let d = Daemon::start("closed", &[]);
+    let opened = || WaitCondition::WindowOpened { app_id: None };
+    assert!(d.wait(opened(), 500), "an open window should match at once");
+    d.signal_app("-TERM");
+    poll("window to close", || d.state().1.is_empty().then_some(()));
+    assert!(!d.wait(opened(), 500), "matched a closed window");
+}

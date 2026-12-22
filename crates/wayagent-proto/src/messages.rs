@@ -115,7 +115,11 @@ pub enum ServerResponse {
         trees: Vec<A11yTree>,
     },
     BatchResult {
+        /// Revision the batch was validated against; safe as the next `expected_rev`.
         new_rev: u64,
+        /// Set only when the desktop has already moved past `new_rev`: re-read state first.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        current_rev: Option<u64>,
         executed_actions: usize,
         settled: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]

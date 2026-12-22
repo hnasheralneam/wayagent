@@ -1,7 +1,9 @@
 use smithay::backend::input::{Axis, AxisSource, ButtonState, KeyState};
+use smithay::desktop::{PopupUngrabStrategy, Window, WindowSurfaceType};
 use smithay::input::keyboard::FilterResult;
 use smithay::input::pointer::{AxisFrame, ButtonEvent, MotionEvent};
-use smithay::utils::Point;
+use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
+use smithay::utils::{Logical, Point};
 use smithay::wayland::selection::data_device::set_data_device_selection;
 use wayagent_proto::{Action, ErrorCode, Modifier, MouseButton, WireError};
 use xkbcommon::xkb;
@@ -23,12 +25,15 @@ const KEY_BACKSPACE: u32 = 14;
 const KEY_V: u32 = 47;
 const KEY_ENTER: u32 = 28;
 
+/// How long an application may take to fetch pasted text.
+pub const PASTE_TIMEOUT_MS: u64 = 1000;
+
 pub fn execute_action(
     state: &mut WayAgentState,
     window_id: &str,
     action: &Action,
 ) -> Result<(), WireError> {
-    let (wl_surface, app_id) = {
+    let (window, wl_surface, app_id) = {
         let Some(managed) = state.windows.get(window_id) else {
             return Err(WireError::new(
                 ErrorCode::ErrWindowNotFound,
@@ -41,8 +46,10 @@ pub fn execute_action(
             .ok_or_else(|| WireError::new(ErrorCode::ErrInternal, "window has no toplevel"))?
             .wl_surface()
             .clone();
-        (surf, managed.app_id.clone())
+        (managed.window.clone(), surf, managed.app_id.clone())
     };
+
+    dismiss_foreign_popup_grab(state, &wl_surface);
 
     // Ensure keyboard focus is on target surface
     let serial = state.next_serial();
@@ -52,7 +59,7 @@ pub fn execute_action(
 
     match action {
         Action::ClickPos { x, y, button } => {
-            inject_click(state, &wl_surface, *x as f64, *y as f64, *button);
+            inject_click(state, &window, *x as f64, *y as f64, *button);
             Ok(())
         }
         Action::Drag {
@@ -64,7 +71,7 @@ pub fn execute_action(
         } => {
             inject_drag(
                 state,
-                &wl_surface,
+                &window,
                 *x1 as f64,
                 *y1 as f64,
                 *x2 as f64,
@@ -120,7 +127,7 @@ pub fn execute_action(
             }
         }
         Action::Scroll { x, y, dx, dy } => {
-            inject_scroll(state, &wl_surface, *x as f64, *y as f64, *dx, *dy);
+            inject_scroll(state, &window, *x as f64, *y as f64, *dx, *dy);
             Ok(())
         }
         Action::WaitMs { ms } => {
@@ -131,9 +138,42 @@ pub fn execute_action(
     }
 }
 
+/// Topmost surface (popup, subsurface or toplevel) under a canvas point, with the
+/// surface's origin in canvas coordinates. The canvas starts at the window geometry.
+fn pointer_focus(window: &Window, at: (f64, f64)) -> Option<(WlSurface, Point<f64, Logical>)> {
+    let geometry = window.geometry().loc.to_f64();
+    let (surface, origin) = window
+        .surface_under(Point::from(at) + geometry, WindowSurfaceType::ALL)
+        .or_else(|| Some((window.toplevel()?.wl_surface().clone(), Point::default())))?;
+    Some((surface, origin.to_f64() - geometry))
+}
+
+/// An open menu grabs the keyboard. Close it before input goes to another window,
+/// otherwise that window's keystrokes would land in the menu's application.
+fn dismiss_foreign_popup_grab(state: &mut WayAgentState, target: &WlSurface) {
+    if !matches!(&state.popup_grab, Some((root, _)) if root != target) {
+        return;
+    }
+    let Some((_, mut grab)) = state.popup_grab.take() else {
+        return;
+    };
+    if grab.has_ended() {
+        return;
+    }
+    grab.ungrab(PopupUngrabStrategy::All);
+    if let Some(kbd) = state.seat.get_keyboard() {
+        kbd.unset_grab(state);
+    }
+    if let Some(pointer) = state.seat.get_pointer() {
+        let serial = state.next_serial();
+        let time = state.start_time.elapsed().as_millis() as u32;
+        pointer.unset_grab(state, serial, time);
+    }
+}
+
 fn inject_click(
     state: &mut WayAgentState,
-    surface: &smithay::reexports::wayland_server::protocol::wl_surface::WlSurface,
+    window: &Window,
     x: f64,
     y: f64,
     button: MouseButton,
@@ -147,7 +187,7 @@ fn inject_click(
 
     pointer.motion(
         state,
-        Some((surface.clone(), Point::from((0.0, 0.0)))),
+        pointer_focus(window, (x, y)),
         &MotionEvent {
             location: loc,
             serial: serial_move,
@@ -189,7 +229,7 @@ fn inject_click(
 
 fn inject_drag(
     state: &mut WayAgentState,
-    surface: &smithay::reexports::wayland_server::protocol::wl_surface::WlSurface,
+    window: &Window,
     x1: f64,
     y1: f64,
     x2: f64,
@@ -206,10 +246,12 @@ fn inject_drag(
         MouseButton::Middle => BTN_MIDDLE,
     };
 
+    // The surface under the button press keeps receiving motion, as with a real implicit grab.
+    let focus = pointer_focus(window, (x1, y1));
     let s1 = state.next_serial();
     pointer.motion(
         state,
-        Some((surface.clone(), Point::from((0.0, 0.0)))),
+        focus.clone(),
         &MotionEvent {
             location: Point::from((x1, y1)),
             serial: s1,
@@ -238,7 +280,7 @@ fn inject_drag(
         let sm = state.next_serial();
         pointer.motion(
             state,
-            Some((surface.clone(), Point::from((0.0, 0.0)))),
+            focus.clone(),
             &MotionEvent {
                 location: Point::from((mx, my)),
                 serial: sm,
@@ -263,7 +305,7 @@ fn inject_drag(
 
 fn inject_scroll(
     state: &mut WayAgentState,
-    surface: &smithay::reexports::wayland_server::protocol::wl_surface::WlSurface,
+    window: &Window,
     x: f64,
     y: f64,
     dx: f64,
@@ -276,7 +318,7 @@ fn inject_scroll(
     let serial = state.next_serial();
     pointer.motion(
         state,
-        Some((surface.clone(), Point::from((0.0, 0.0)))),
+        pointer_focus(window, (x, y)),
         &MotionEvent {
             location: Point::from((x, y)),
             serial,
@@ -294,9 +336,12 @@ fn inject_scroll(
     pointer.frame(state);
 }
 
+pub fn types_via_clipboard(text: &str) -> bool {
+    text.len() > 16 || text.contains('\n') || !text.is_ascii()
+}
+
 fn inject_text(state: &mut WayAgentState, app_id: &str, text: &str) {
-    let use_clipboard = text.len() > 16 || text.contains('\n') || !text.is_ascii();
-    if use_clipboard {
+    if types_via_clipboard(text) {
         inject_via_clipboard(state, app_id, text);
         return;
     }
@@ -316,10 +361,11 @@ fn inject_via_clipboard(state: &mut WayAgentState, app_id: &str, text: &str) {
     // Serve the pasted payload from a dedicated transient buffer so we don't clobber
     // `clipboard_text` or race with the client's asynchronous `send_selection` request.
     state.pending_paste_text = Some(text.to_string());
+    state.paste_delivered = false;
     if let Some(old_tok) = state.paste_clear_timer_token.take() {
         state.loop_handle.remove(old_tok);
     }
-    let timer = calloop::timer::Timer::from_duration(std::time::Duration::from_millis(500));
+    let timer = calloop::timer::Timer::from_duration(std::time::Duration::from_millis(PASTE_TIMEOUT_MS));
     if let Ok(tok) = state.loop_handle.insert_source(timer, |_, _, st| {
         st.pending_paste_text = None;
         st.paste_clear_timer_token = None;
