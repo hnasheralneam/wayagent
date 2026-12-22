@@ -5,6 +5,7 @@ use std::time::Duration;
 use anyhow::{anyhow, Context, Result};
 use atspi::proxy::accessible::AccessibleProxy;
 use atspi::proxy::action::ActionProxy;
+use atspi::proxy::application::ApplicationProxy;
 use atspi::proxy::component::ComponentProxy;
 use atspi::proxy::editable_text::EditableTextProxy;
 use atspi::proxy::text::TextProxy;
@@ -12,7 +13,7 @@ use atspi::{CoordType, Interface, Role, State};
 use futures_util::StreamExt;
 use tokio::sync::{Mutex, RwLock};
 use tracing::{debug, info, warn};
-use wayagent_proto::{A11yNode, A11yTree, Rect};
+use wayagent_proto::{A11yNode, A11yTree, Modifier, Rect};
 use zbus::Connection;
 
 const MAX_DEPTH: usize = 24;
@@ -29,6 +30,11 @@ const MAX_LISTABLE_CHILDREN: usize = 10_000;
 const CRAWL_CONCURRENCY: usize = 16;
 const NODE_TIMEOUT: Duration = Duration::from_secs(2);
 const CRAWL_TIMEOUT: Duration = Duration::from_secs(8);
+/// An application that takes this long to list its windows is not going to answer.
+const APP_TIMEOUT: Duration = Duration::from_secs(4);
+const NOT_ANSWERING: &str = "[not listed: this application does not answer accessibility requests, \
+usually because it is busy or a dialog just opened. Work from desktop_snapshot with click_pos, \
+type_text without ref_id and press_key; closing the dialog brings this list back.]\n";
 
 /// Bus name and object path of an accessible.
 type ObjectId = (String, String);
@@ -103,12 +109,16 @@ pub struct ResolvedRef {
     pub bbox: Option<Rect>,
     pub actions: Vec<String>,
     pub is_text: bool,
+    /// A visible button whose position can be relied on.
+    pub is_plain_button: bool,
 }
 
 #[derive(Debug, Clone)]
 pub enum ClickRefOutcome {
     ExecutedSemantically,
     FallbackClickPos(i32, i32),
+    /// Press this shortcut of the item instead.
+    PressShortcut(String, Vec<Modifier>),
 }
 
 #[derive(Clone)]
@@ -234,9 +244,25 @@ impl A11yBridge {
         let nodes = if let Some((bus_name, obj_path)) = target_app {
             // If the application has multiple top-level frames/dialogs, match the one
             // corresponding to this window's title so refs and trees stay per-window.
-            let roots = self
-                .select_window_roots(&bus_name, &obj_path, title)
-                .await;
+            let roots = self.select_window_roots(&bus_name, &obj_path, title);
+            let Ok(roots) = tokio::time::timeout(APP_TIMEOUT, roots).await else {
+                warn!(%window_id, pid, "application does not answer accessibility requests");
+                return Ok((
+                    A11yTree {
+                        state_rev,
+                        window_id: window_id.to_string(),
+                        app_id: app_id.to_string(),
+                        title: title.to_string(),
+                        width,
+                        height,
+                        hash: String::new(),
+                        compact_text: NOT_ANSWERING.to_string(),
+                        node_count: 0,
+                        nodes: Vec::new(),
+                    },
+                    false,
+                ));
+            };
             let mut raw = self.fetch_nodes(roots.clone(), include_bboxes).await;
             build_tree(&mut raw, &roots, window_id, pid, include_bboxes, &mut crawl)
         } else {
@@ -560,6 +586,11 @@ impl A11yBridge {
         }
 
         let bbox = self.current_bbox(&resolved).await;
+        if self.is_gtk3(&resolved).await {
+            if let Some(outcome) = self.gtk3_click(&resolved, bbox).await {
+                return Ok(outcome);
+            }
+        }
 
         if let Ok(builder) = ActionProxy::builder(&self.conn)
             .destination(resolved.bus_name.as_str())
@@ -595,6 +626,37 @@ impl A11yBridge {
         Err(anyhow!(
             "ref_id {ref_id} has no click action and no position on screen"
         ))
+    }
+
+    async fn is_gtk3(&self, resolved: &ResolvedRef) -> bool {
+        let version = async {
+            let id = (resolved.bus_name.clone(), "/org/a11y/atspi/accessible/root".to_string());
+            let app = proxy!(self, ApplicationProxy, id)?;
+            let name = app.toolkit_name().await.ok()?;
+            Some((name, app.version().await.ok()?))
+        };
+        matches!(
+            tokio::time::timeout(NODE_TIMEOUT, version).await,
+            Ok(Some((name, version))) if name.eq_ignore_ascii_case("gtk") && version.starts_with("3.")
+        )
+    }
+
+    /// GTK3 runs actions inside its accessibility handler. If one opens a dialog that
+    /// blocks, the application answers no further requests until the dialog closes, so
+    /// use real input where possible.
+    async fn gtk3_click(&self, resolved: &ResolvedRef, bbox: Option<Rect>) -> Option<ClickRefOutcome> {
+        if let Some(bbox) = bbox.filter(|_| resolved.is_plain_button) {
+            let (x, y) = bbox.center();
+            return Some(ClickRefOutcome::FallbackClickPos(x, y));
+        }
+        let id = (resolved.bus_name.clone(), resolved.object_path.clone());
+        let role = proxy!(self, AccessibleProxy, id)?.get_role().await.ok()?;
+        if role != Role::MenuItem {
+            return None;
+        }
+        let binding = proxy!(self, ActionProxy, id)?.get_key_binding(0).await.ok()?;
+        let (key, modifiers) = parse_gtk3_shortcut(&binding)?;
+        Some(ClickRefOutcome::PressShortcut(key, modifiers))
     }
 
     /// Replace the text of `ref_id`, or append to it, via the `EditableText` interface.
@@ -816,6 +878,9 @@ fn build_tree(
                     bbox: node.bbox,
                     actions: node.actions.clone(),
                     is_text: node.value_len.is_some(),
+                    is_plain_button: node.showing
+                        && !node.scrolls
+                        && matches!(node.role, Role::Button | Role::ToggleButton),
                 },
             );
             vec![A11yNode {
@@ -870,6 +935,24 @@ fn is_control(role: Role) -> bool {
             | Role::Entry
             | Role::Text
     )
+}
+
+/// The shortcut in a GTK3 key binding, "mnemonic;menu path;shortcut", such as
+/// "a;<Alt>f:a;<Primary><Shift>s". Keys that a text field would take do not count.
+fn parse_gtk3_shortcut(binding: &str) -> Option<(String, Vec<Modifier>)> {
+    let mut rest = binding.split(';').nth(2)?;
+    let mut modifiers = Vec::new();
+    while let Some((name, after)) = rest.strip_prefix('<').and_then(|r| r.split_once('>')) {
+        modifiers.push(match name.to_ascii_lowercase().as_str() {
+            "primary" | "control" | "ctrl" => Modifier::Ctrl,
+            "alt" | "mod1" => Modifier::Alt,
+            "shift" => Modifier::Shift,
+            _ => return None,
+        });
+        rest = after;
+    }
+    let safe = modifiers.contains(&Modifier::Ctrl) || modifiers.contains(&Modifier::Alt);
+    (safe && !rest.is_empty()).then(|| (rest.to_string(), modifiers))
 }
 
 /// The tree has one line per node: "Pen Tool\nDraw lines (B)" -> "Pen Tool - Draw lines (B)"
@@ -1057,6 +1140,7 @@ mod tests {
             bbox,
             actions: vec![],
             is_text: false,
+            is_plain_button: false,
         }
     }
 
@@ -1120,6 +1204,15 @@ mod tests {
             None,
             &["selected".into()]
         ));
+    }
+
+    #[test]
+    fn gtk3_shortcuts_are_parsed() {
+        let parsed = parse_gtk3_shortcut("a;<Alt>f:a;<Primary><Shift>s");
+        assert_eq!(parsed, Some(("s".into(), vec![Modifier::Ctrl, Modifier::Shift])));
+        for unusable in ["", "u;<Alt>e:u;", "p;<Alt>t:p;p", "x;;<Hyper>x"] {
+            assert_eq!(parse_gtk3_shortcut(unusable), None, "{unusable}");
+        }
     }
 
     #[test]

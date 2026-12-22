@@ -327,6 +327,52 @@ fn portal_wait_ends_when_the_application_shows_its_own_file_dialog() {
     assert!(started.elapsed() < Duration::from_secs(12), "{:?}", started.elapsed());
 }
 
+/// GTK3 stops answering accessibility requests when an accessibility action opens a
+/// blocking dialog. Needs Python with GTK3.
+#[test]
+fn gtk3_dialogs_opened_by_ref_do_not_block_the_tree() {
+    let d = Daemon::start("gtk3", &[]);
+    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fixtures/gtk3_dialogs.py");
+    let cmd = vec!["/usr/bin/python3".into(), script.into()];
+    d.call(ClientMessage::LaunchApp { cmd, env: Default::default() });
+    let window = |title: &str| {
+        poll(title, || d.state().2.into_iter().find(|t| t.title == title && t.node_count > 1))
+    };
+    fn find(nodes: &[A11yNode], name: &str) -> Option<A11yNode> {
+        nodes.iter().find_map(|n| (n.name == name).then(|| n.clone()).or_else(|| find(&n.children, name)))
+    }
+    let click_in = |title: &str, name: &str| {
+        let tree = window(title);
+        let node = find(&tree.nodes, name).unwrap_or_else(|| panic!("no {name} in {}", tree.compact_text));
+        let (window_id, expected_rev) = (tree.window_id, d.stable_rev());
+        match d.call(ClientMessage::ExecuteBatch {
+            window_id,
+            expected_rev,
+            actions: vec![click_ref(&node)],
+            wait_settle_ms: Some(300),
+            return_dirty_crop: false,
+        }) {
+            ServerResponse::BatchResult { .. } => {}
+            other => panic!("clicking {name}: {other:?}"),
+        }
+    };
+    for (control, dialog) in [("Blocking Button", "From Button"), ("Shortcut Item", "From Shortcut Item")] {
+        click_in("gtk3-dialogs", control);
+        // `window` only returns once the dialog's own controls can be read.
+        let started = Instant::now();
+        click_in(dialog, "OK");
+        assert!(started.elapsed() < Duration::from_secs(4), "{control}: {:?}", started.elapsed());
+        poll("dialog to close", || d.state().1.iter().all(|w| w.title != dialog).then_some(()));
+    }
+
+    // No shortcut: the application does stop answering, but reading the state must not hang.
+    click_in("gtk3-dialogs", "Plain Item");
+    let started = Instant::now();
+    let (_, _, trees) = d.state();
+    assert!(started.elapsed() < Duration::from_secs(12), "{:?}", started.elapsed());
+    assert!(trees.iter().any(|t| t.compact_text.contains("does not answer")), "{trees:?}");
+}
+
 /// List items only offer actions such as "select", which do not pick the option.
 #[test]
 fn click_ref_picks_a_dropdown_option() {

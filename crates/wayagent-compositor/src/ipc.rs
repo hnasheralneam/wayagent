@@ -461,6 +461,7 @@ async fn dispatch_message(
                 dirty: None,
                 pending: Vec::new(),
                 click_done: false,
+                keys_from: None,
             };
             let events = ctx.event_tx.subscribe();
             if let Err(mut error) = batch.run(actions).await {
@@ -1237,6 +1238,8 @@ struct Batch<'a> {
     pending: Vec<(Action, bool)>,
     /// The batch ended with a semantic click that the application has had time to handle.
     click_done: bool,
+    /// When a focus change made by this batch has had time to happen.
+    keys_from: Option<tokio::time::Instant>,
 }
 
 impl Batch<'_> {
@@ -1259,6 +1262,10 @@ impl Batch<'_> {
                         }
                         Ok(ClickRefOutcome::FallbackClickPos(x, y)) => {
                             self.pending.push((Action::ClickPos { x, y, button }, true));
+                        }
+                        Ok(ClickRefOutcome::PressShortcut(key, modifiers)) => {
+                            self.let_click_land().await?;
+                            self.pending.push((press(&key, modifiers), true));
                         }
                         Err(e) => {
                             return Err(WireError::new(ErrorCode::ErrRefNotFound, e.to_string()))
@@ -1292,7 +1299,10 @@ impl Batch<'_> {
     async fn let_click_land(&mut self) -> Result<(), WireError> {
         if matches!(self.pending.last(), Some((Action::ClickPos { .. }, _))) {
             self.flush().await?;
-            tokio::time::sleep(CLICK_TO_KEY_DELAY).await;
+            self.keys_from = Some(tokio::time::Instant::now() + CLICK_TO_KEY_DELAY);
+        }
+        if let Some(ready) = self.keys_from.take() {
+            tokio::time::sleep_until(ready).await;
         }
         Ok(())
     }
@@ -1310,7 +1320,10 @@ impl Batch<'_> {
             .await
             .map_err(|e| WireError::new(ErrorCode::ErrRefNotFound, e.to_string()))?;
         if typed {
+            // This moves the focus as well.
+            self.keys_from = Some(tokio::time::Instant::now() + CLICK_TO_KEY_DELAY);
             if submit {
+                self.let_click_land().await?;
                 self.pending.push((press("Return", vec![]), true));
             } else {
                 self.executed += 1;
