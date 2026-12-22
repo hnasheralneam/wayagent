@@ -16,7 +16,8 @@ use tracing::{debug, info, warn};
 use wayagent_proto::{A11yNode, A11yTree, Modifier, Rect};
 use zbus::Connection;
 
-const MAX_DEPTH: usize = 24;
+/// Web pages nest deeply, and WebKitGTK only starts them some 20 levels down.
+const MAX_DEPTH: usize = 100;
 const MAX_NODES: usize = 1000;
 const MAX_VISITED_NODES: usize = 4000;
 /// Children listed per node, and the count beyond which asking for the list is unsafe.
@@ -24,6 +25,15 @@ const MAX_CHILDREN: usize = 500;
 /// Longest text field contents shown to agents, in characters.
 const MAX_VALUE_CHARS: usize = 200;
 const MAX_TOOLTIP_CHARS: usize = 100;
+/// Longest plain text of a web page element, in characters.
+const MAX_TEXT_CHARS: usize = 400;
+/// How much of the end of a terminal is shown, in characters.
+const MAX_TERMINAL_CHARS: usize = 2000;
+/// Web pages with more elements than this are listed only as far as they are on screen.
+const MAX_WHOLE_PAGE_NODES: usize = 400;
+const LONG_PAGE_NOTE: &str = "[long page: only what is on screen is listed. Scroll to see the rest]\n";
+/// How long applications take to scroll an element into view.
+const SCROLL_DELAY: Duration = Duration::from_millis(250);
 /// More indistinguishable siblings than this are counted instead of listed.
 const MAX_BLANK_ITEMS: usize = 12;
 const MAX_LISTABLE_CHILDREN: usize = 10_000;
@@ -68,6 +78,8 @@ struct RawNode {
     showing: bool,
     /// Inside a visible scroll area, so off-screen content can be scrolled to.
     scrolls: bool,
+    /// Part of a web page.
+    web: bool,
     bbox: Option<Rect>,
     actions: Vec<String>,
     omitted_children: Option<usize>,
@@ -111,6 +123,8 @@ pub struct ResolvedRef {
     pub is_text: bool,
     /// A visible button whose position can be relied on.
     pub is_plain_button: bool,
+    /// Size of the window.
+    pub canvas: (i32, i32),
 }
 
 #[derive(Debug, Clone)]
@@ -241,6 +255,7 @@ impl A11yBridge {
             refs: HashMap::new(),
         };
 
+        let mut long_page = false;
         let nodes = if let Some((bus_name, obj_path)) = target_app {
             // If the application has multiple top-level frames/dialogs, match the one
             // corresponding to this window's title so refs and trees stay per-window.
@@ -264,7 +279,8 @@ impl A11yBridge {
                 ));
             };
             let mut raw = self.fetch_nodes(roots.clone(), include_bboxes).await;
-            build_tree(&mut raw, &roots, window_id, pid, include_bboxes, &mut crawl)
+            long_page = limit_to_screen(&mut raw);
+            build_tree(&mut raw, &roots, window_id, pid, (width, height), include_bboxes, &mut crawl)
         } else {
             Vec::new()
         };
@@ -304,6 +320,9 @@ impl A11yBridge {
         let mut compact = format!(
             "# rev={state_rev} win={window_id} app=\"{app_id}\" title=\"{title}\" size={width}x{height}\n"
         );
+        if long_page {
+            compact.push_str(LONG_PAGE_NOTE);
+        }
         format_nodes(&nodes, 0, &mut compact);
 
         let tree = A11yTree {
@@ -412,13 +431,20 @@ impl A11yBridge {
                 let parent_node = parent.map(|p: usize| &nodes[p]);
                 let in_menu = parent_node.is_some_and(|p| p.role == Role::Menu);
                 // A showing scroll area makes its whole content worth listing.
-                node.scrolls = parent_node.is_some_and(|p| p.scrolls)
+                node.web = parent_node.is_some_and(|p| p.web)
+                    || (node.showing && matches!(node.role, Role::DocumentWeb | Role::DocumentFrame));
+                node.scrolls = node.web
+                    || parent_node.is_some_and(|p| p.scrolls)
                     || (node.showing && matches!(node.role, Role::ScrollPane | Role::Viewport));
                 if parent_node.is_some_and(|p| is_hidden_child(&node, p)) {
                     continue;
                 }
                 if node.role == Role::Menu && in_menu && !node.showing && !node.child_ids.is_empty() {
                     node.omitted_children = Some(node.child_ids.len());
+                    node.child_ids.clear();
+                }
+                // Keep room for what is on screen.
+                if node.web && !node.showing && nodes.len() > MAX_VISITED_NODES / 2 {
                     node.child_ids.clear();
                 }
                 for child in &node.child_ids {
@@ -487,8 +513,51 @@ impl A11yBridge {
             let actions = proxy.get_actions().await.unwrap_or_default();
             actions.into_iter().map(|a| a.name).collect::<Vec<_>>()
         };
+        // Firefox and WebKit give the text of paragraphs, list items and plain boxes only here.
+        // Links and controls inside it are separate nodes, marked by U+FFFC.
+        let own_text = async {
+            let holds_text = matches!(
+                role,
+                Role::Paragraph
+                    | Role::Section
+                    | Role::ListItem
+                    | Role::TableCell
+                    | Role::Static
+                    | Role::Label
+                    | Role::Heading
+                    | Role::BlockQuote
+                    | Role::Caption
+                    | Role::Article
+                    | Role::DescriptionTerm
+                    | Role::DescriptionValue
+                    | Role::Alert
+                    | Role::Dialog
+            );
+            if !name.trim().is_empty()
+                || !holds_text
+                || state_set.contains(State::Editable)
+                || !interfaces.contains(Interface::Text)
+            {
+                return None;
+            }
+            let proxy = proxy!(self, TextProxy, id)?;
+            let len = proxy.character_count().await.ok()?;
+            let text = proxy.get_text(0, len.min(MAX_TEXT_CHARS as i32)).await.ok()?;
+            let text = one_line(text.replace('\u{fffc}', " ").trim());
+            Some(text).filter(|t| !t.is_empty())
+        };
         // Password contents are never read, only their length.
         let value = async {
+            if role == Role::Terminal && interfaces.contains(Interface::Text) {
+                let Some(proxy) = proxy!(self, TextProxy, id) else {
+                    return (None, None);
+                };
+                let len = proxy.character_count().await.unwrap_or(0);
+                // Below the prompt a terminal is padded with empty lines.
+                let from = (len - 3 * MAX_TERMINAL_CHARS as i32).max(0);
+                let text = proxy.get_text(from, len).await.ok();
+                return (None, text.map(|t| last_chars(t.trim_end(), MAX_TERMINAL_CHARS)));
+            }
             let holds_text = matches!(
                 role,
                 Role::Text
@@ -521,7 +590,9 @@ impl A11yBridge {
                 _ => proxy.get_children().await.unwrap_or_default(),
             }
         };
-        let (actions, (value_len, value), children) = tokio::join!(actions, value, children);
+        let (actions, (value_len, value), children, own_text) =
+            tokio::join!(actions, value, children, own_text);
+        let name = own_text.unwrap_or(name);
 
         let bbox = if interfaces.contains(Interface::Component)
             && (include_bboxes || !actions.is_empty() || value_len.is_some())
@@ -554,6 +625,7 @@ impl A11yBridge {
             value,
             showing,
             scrolls: false,
+            web: false,
             bbox,
             actions,
             omitted_children,
@@ -585,7 +657,7 @@ impl A11yBridge {
             return Err(anyhow!("ref_id {ref_id} is behind privacy curtain"));
         }
 
-        let bbox = self.current_bbox(&resolved).await;
+        let bbox = self.visible_bbox(&resolved).await;
         if self.is_gtk3(&resolved).await {
             if let Some(outcome) = self.gtk3_click(&resolved, bbox).await {
                 return Ok(outcome);
@@ -785,7 +857,7 @@ impl A11yBridge {
     pub async fn ref_bbox(&self, window_id: &str, ref_id: &str) -> Option<Rect> {
         let key = (window_id.to_string(), ref_id.to_string());
         let resolved = self.ref_table.read().await.get(&key).cloned()?;
-        let bbox = self.current_bbox(&resolved).await?;
+        let bbox = self.visible_bbox(&resolved).await?;
         let (dx, dy) = self.duplicated_offset(&resolved).await;
         Some(Rect { x: bbox.x - dx, y: bbox.y - dy, ..bbox })
     }
@@ -807,6 +879,26 @@ impl A11yBridge {
             .windows(3)
             .map(|w| duplicated_step(w[0], w[1], w[2]))
             .fold((0, 0), |sum, step| (sum.0 + step.0, sum.1 + step.1))
+    }
+
+    /// Like [`Self::current_bbox`], after scrolling the element into view if necessary.
+    async fn visible_bbox(&self, node: &ResolvedRef) -> Option<Rect> {
+        let bbox = self.current_bbox(node).await?;
+        let (x, y) = bbox.center();
+        let (width, height) = node.canvas;
+        if (0..width).contains(&x) && (0..height).contains(&y) {
+            return Some(bbox);
+        }
+        let id = (node.bus_name.clone(), node.object_path.clone());
+        let scrolled = match proxy!(self, ComponentProxy, id) {
+            Some(proxy) => proxy.scroll_to(atspi::ScrollType::Anywhere).await.unwrap_or(false),
+            None => false,
+        };
+        if !scrolled {
+            return Some(bbox);
+        }
+        tokio::time::sleep(SCROLL_DELAY).await;
+        self.current_bbox(node).await
     }
 
     async fn current_bbox(&self, node: &ResolvedRef) -> Option<Rect> {
@@ -884,6 +976,33 @@ fn drop_blank_items(raw: &mut [RawNode]) -> Vec<bool> {
     dropped
 }
 
+/// On long web pages, drop what is scrolled out of view. Returns whether anything was dropped.
+fn limit_to_screen(raw: &mut [RawNode]) -> bool {
+    let listed = raw.iter().filter(|n| n.web && !is_layout_box(n)).count();
+    if listed <= MAX_WHOLE_PAGE_NODES {
+        return false;
+    }
+    let mut on_screen: Vec<bool> = raw.iter().map(|n| !n.web || n.showing).collect();
+    for index in (0..raw.len()).rev() {
+        on_screen[index] |= raw[index].children.iter().any(|&c| on_screen[c]);
+    }
+    let mut dropped = false;
+    for node in raw.iter_mut() {
+        let before = node.children.len();
+        node.children.retain(|&c| on_screen[c]);
+        let gone = before - node.children.len();
+        if gone > 0 {
+            dropped = true;
+            *node.omitted_children.get_or_insert(0) += gone;
+        }
+    }
+    dropped
+}
+
+fn is_layout_box(n: &RawNode) -> bool {
+    should_prune_layout_box(n.role, &n.name, &n.actions, n.value_len, &n.states)
+}
+
 /// Labels and icons that only repeat the control they are in: button "Save" > label "Save".
 fn repeated_labels(raw: &[RawNode]) -> Vec<bool> {
     let mut repeated = vec![false; raw.len()];
@@ -908,24 +1027,31 @@ fn build_tree(
     roots: &[ObjectId],
     window_id: &str,
     pid: u32,
+    canvas: (i32, i32),
     include_bboxes: bool,
     crawl: &mut CrawlState,
 ) -> Vec<A11yNode> {
     let offsets = duplicated_offsets(raw);
     let dropped = drop_blank_items(raw);
     let repeated = repeated_labels(raw);
+    let mut reachable: Vec<bool> = raw.iter().map(|n| roots.contains(&n.id)).collect();
+    for index in 0..raw.len() {
+        if reachable[index] {
+            raw[index].children.iter().for_each(|&c| reachable[c] = true);
+        }
+    }
     let mut budget = MAX_NODES;
     let keep: Vec<bool> = raw
         .iter()
+        .enumerate()
         .zip(dropped.into_iter().zip(repeated))
-        .map(|(n, (dropped, repeated))| {
+        .map(|((index, n), (dropped, repeated))| {
             let keep = budget > 0
+                && reachable[index]
                 && !dropped
                 && !repeated
                 && (n.omitted_children.is_some()
-                    || !should_prune_layout_box(
-                        n.role, &n.name, &n.actions, n.value_len, &n.states,
-                    ));
+                    || !is_layout_box(n));
             budget -= keep as usize;
             keep
         })
@@ -969,6 +1095,7 @@ fn build_tree(
                     is_plain_button: node.showing
                         && !node.scrolls
                         && matches!(node.role, Role::Button | Role::ToggleButton),
+                    canvas,
                 },
             );
             vec![A11yNode {
@@ -1050,6 +1177,10 @@ fn one_line(text: &str) -> String {
     }
     let lines: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
     lines.join(" - ")
+}
+
+fn last_chars(text: &str, max: usize) -> String {
+    text.chars().skip(text.chars().count().saturating_sub(max)).collect()
 }
 
 /// Exact names only: GTK4 also lists actions like "window.close" or "clipboard.copy".
@@ -1229,6 +1360,7 @@ mod tests {
             actions: vec![],
             is_text: false,
             is_plain_button: false,
+            canvas: (1280, 720),
         }
     }
 
@@ -1331,6 +1463,7 @@ mod tests {
             value: None,
             showing: true,
             scrolls: false,
+            web: false,
             bbox: None,
             actions: vec![],
             omitted_children: None,
@@ -1360,6 +1493,7 @@ mod tests {
             value: None,
             showing: true,
             scrolls: false,
+            web: false,
             bbox: None,
             actions: vec![],
             omitted_children: None,
@@ -1382,7 +1516,7 @@ mod tests {
             refs: HashMap::new(),
         };
         let roots = [(":1.1".to_string(), "/win".to_string())];
-        let tree = build_tree(&mut raw, &roots, "w1", 1, false, &mut crawl);
+        let tree = build_tree(&mut raw, &roots, "w1", 1, (1280, 720), false, &mut crawl);
 
         assert_eq!(crawl.emitted, MAX_NODES);
         assert_eq!(tree.len(), 1);
@@ -1426,5 +1560,65 @@ mod tests {
         };
         assert_eq!(c2.alloc_ref_id(":1.1", "/b"), "r2");
         assert_eq!(c2.alloc_ref_id(":1.1", "/c"), "r3");
+    }
+
+    #[test]
+    fn long_web_pages_are_listed_as_far_as_they_are_on_screen() {
+        let node = |i: usize, showing, children| RawNode {
+            id: (":1.1".to_string(), format!("/n{i}")),
+            role: Role::Paragraph,
+            name: format!("Clause {i}"),
+            states: vec![],
+            value_len: None,
+            value: None,
+            showing,
+            scrolls: true,
+            web: true,
+            bbox: None,
+            actions: vec![],
+            omitted_children: None,
+            child_ids: vec![],
+            children,
+        };
+        let page = |count: usize| {
+            let mut raw = vec![node(0, true, (1..=count).collect())];
+            raw.extend((1..=count).map(|i| node(i, i <= 20, vec![])));
+            raw
+        };
+        let mut short = page(100);
+        assert!(!limit_to_screen(&mut short));
+        assert_eq!(short[0].children.len(), 100);
+
+        let mut long = page(600);
+        assert!(limit_to_screen(&mut long));
+        assert_eq!(long[0].children, (1..=20).collect::<Vec<_>>());
+        assert_eq!(long[0].omitted_children, Some(580));
+    }
+
+    #[test]
+    fn labels_that_repeat_their_control_are_left_out() {
+        let node = |role, name: &str, children| RawNode {
+            id: (":1.1".to_string(), format!("/{name}")),
+            role,
+            name: name.to_string(),
+            states: vec![],
+            value_len: None,
+            value: None,
+            showing: true,
+            scrolls: false,
+            web: false,
+            bbox: None,
+            actions: vec![],
+            omitted_children: None,
+            child_ids: vec![],
+            children,
+        };
+        let raw = [
+            node(Role::Button, "Save", vec![1, 2, 3]),
+            node(Role::Label, "Save", vec![]),
+            node(Role::Icon, "", vec![]),
+            node(Role::Label, "Ctrl+S", vec![]),
+        ];
+        assert_eq!(repeated_labels(&raw), [false, true, true, false]);
     }
 }

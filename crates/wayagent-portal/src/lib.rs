@@ -428,7 +428,8 @@ impl FileChooserIface {
             .await
     }
 
-    #[zbus(property)]
+    // The specification spells it in lower case, and Chromium looks for that.
+    #[zbus(property, name = "version")]
     fn version(&self) -> u32 {
         3
     }
@@ -440,6 +441,7 @@ struct OpenUriIface {
 
 #[interface(name = "org.freedesktop.portal.OpenURI")]
 impl OpenUriIface {
+    #[zbus(name = "OpenURI")]
     async fn open_uri(
         &self,
         #[zbus(header)] hdr: zbus::message::Header<'_>,
@@ -463,7 +465,8 @@ impl OpenUriIface {
             .await
     }
 
-    #[zbus(property)]
+    // The specification spells it in lower case, and Chromium looks for that.
+    #[zbus(property, name = "version")]
     fn version(&self) -> u32 {
         3
     }
