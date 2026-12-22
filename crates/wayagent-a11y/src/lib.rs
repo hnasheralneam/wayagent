@@ -542,7 +542,9 @@ impl A11yBridge {
         }
 
         if let Some(bbox) = bbox {
+            let (dx, dy) = self.duplicated_offset(&resolved).await;
             let (cx, cy) = bbox.center();
+            let (cx, cy) = (cx - dx, cy - dy);
             return Ok(ClickRefOutcome::FallbackClickPos(cx, cy));
         }
 
@@ -615,10 +617,30 @@ impl A11yBridge {
     pub async fn ref_bbox(&self, window_id: &str, ref_id: &str) -> Option<Rect> {
         let key = (window_id.to_string(), ref_id.to_string());
         let resolved = self.ref_table.read().await.get(&key).cloned()?;
-        self.current_bbox(&resolved).await
+        let bbox = self.current_bbox(&resolved).await?;
+        let (dx, dy) = self.duplicated_offset(&resolved).await;
+        Some(Rect { x: bbox.x - dx, y: bbox.y - dy, ..bbox })
     }
 
     /// Where the element is now: it may have moved, or had no recorded position.
+    /// Live equivalent of [`duplicated_offsets`] for one node, walking up its ancestors.
+    async fn duplicated_offset(&self, node: &ResolvedRef) -> (i32, i32) {
+        let mut id = (node.bus_name.clone(), node.object_path.clone());
+        let mut chain = Vec::new();
+        while chain.len() <= MAX_DEPTH {
+            let Some(rect) = self.extents(&id).await else { break };
+            chain.push(rect);
+            let Some(proxy) = proxy!(self, AccessibleProxy, &id) else { break };
+            let Ok(parent) = proxy.parent().await else { break };
+            let Some(bus) = parent.name_as_str() else { break };
+            id = (bus.to_string(), parent.path_as_str().to_string());
+        }
+        chain
+            .windows(3)
+            .map(|w| duplicated_step(w[0], w[1], w[2]))
+            .fold((0, 0), |sum, step| (sum.0 + step.0, sum.1 + step.1))
+    }
+
     async fn current_bbox(&self, node: &ResolvedRef) -> Option<Rect> {
         let id = (node.bus_name.clone(), node.object_path.clone());
         self.extents(&id).await.or(node.bbox)
@@ -627,6 +649,38 @@ impl A11yBridge {
 
 /// Prune layout boxes, cap the node count (dropping the deepest nodes first), then
 /// assign refs and nest the nodes.
+/// GTK4 lists each notebook or stack page as an extra node with the position of the
+/// widget inside it, and then adds that position twice for everything in the page.
+/// A real child cannot have both its parent's size and its parent's non-zero offset
+/// without overflowing it, so that combination marks the duplicate.
+fn duplicated_step(child: Rect, parent: Rect, grandparent: Rect) -> (i32, i32) {
+    let offset = (parent.x - grandparent.x, parent.y - grandparent.y);
+    let duplicate = (child.width, child.height) == (parent.width, parent.height)
+        && (child.x - parent.x, child.y - parent.y) == offset;
+    if duplicate { offset } else { (0, 0) }
+}
+
+/// How far each node's reported position is off, in fetch order (parents first).
+fn duplicated_offsets(raw: &[RawNode]) -> Vec<(i32, i32)> {
+    let mut parents = vec![None; raw.len()];
+    let mut offsets = vec![(0, 0); raw.len()];
+    for (index, node) in raw.iter().enumerate() {
+        for &child in &node.children {
+            parents[child] = Some(index);
+        }
+    }
+    for index in 0..raw.len() {
+        let Some(parent) = parents[index] else { continue };
+        let grandparent = parents[parent].and_then(|g: usize| raw[g].bbox);
+        let step = match (raw[index].bbox, raw[parent].bbox, grandparent) {
+            (Some(c), Some(p), Some(g)) => duplicated_step(c, p, g),
+            _ => (0, 0),
+        };
+        offsets[index] = (offsets[parent].0 + step.0, offsets[parent].1 + step.1);
+    }
+    offsets
+}
+
 fn build_tree(
     raw: &mut [RawNode],
     roots: &[ObjectId],
@@ -635,6 +689,7 @@ fn build_tree(
     include_bboxes: bool,
     crawl: &mut CrawlState,
 ) -> Vec<A11yNode> {
+    let offsets = duplicated_offsets(raw);
     let mut budget = MAX_NODES;
     let keep: Vec<bool> = raw
         .iter()
@@ -692,7 +747,13 @@ fn build_tree(
                 name: std::mem::take(&mut node.name),
                 states: std::mem::take(&mut node.states),
                 value_len: node.value_len,
-                bbox: node.bbox.filter(|_| include_bboxes),
+                // Refs keep the reported box: without the panels' boxes there is no correction,
+                // and the tree hash must not depend on whether boxes were requested.
+                bbox: node.bbox.filter(|_| include_bboxes).map(|b| Rect {
+                    x: b.x - offsets[index].0,
+                    y: b.y - offsets[index].1,
+                    ..b
+                }),
                 actions: std::mem::take(&mut node.actions),
                 omitted_children: node.omitted_children,
                 children,
@@ -803,7 +864,7 @@ fn hash_nodes(
         // Other nodes only carry a bbox when the caller asked for one, and asking
         // must not look like a change.
         let interactive = !n.actions.is_empty() || n.value_len.is_some();
-        let bbox = n.bbox.or_else(|| resolved.and_then(|r| r.bbox));
+        let bbox = resolved.and_then(|r| r.bbox).or(n.bbox);
         if let Some(b) = bbox.filter(|_| interactive) {
             hasher.update(b"bbox=");
             hasher.update(&b.x.to_le_bytes());
@@ -935,6 +996,17 @@ mod tests {
             None,
             &["selected".into()]
         ));
+    }
+
+    #[test]
+    fn notebook_page_offsets_are_counted_once() {
+        let r = |x, y, width, height| Rect { x, y, width, height };
+        // stack -> page -> its content, as reported by GTK4 for a 24px margin
+        let (stack, page, content) = (r(0, 76, 1278, 642), r(24, 100, 1230, 594), r(48, 124, 1230, 594));
+        assert_eq!(duplicated_step(content, page, stack), (24, 24));
+        // an ordinary child filling its parent, and an ordinary inset child
+        assert_eq!(duplicated_step(page, page, stack), (0, 0));
+        assert_eq!(duplicated_step(r(48, 124, 1182, 546), page, stack), (0, 0));
     }
 
     #[test]

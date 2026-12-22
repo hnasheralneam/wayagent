@@ -4,13 +4,14 @@ use std::rc::Rc;
 use gtk4::glib;
 use gtk4::prelude::*;
 use gtk4::{
-    Application, ApplicationWindow, Box as GtkBox, Button, DrawingArea, DropDown, Entry, FileDialog, Label,
-    MenuButton, Orientation, Popover, Window,
+    Application, ApplicationWindow, Box as GtkBox, Button, CheckButton, DrawingArea, DropDown, Entry, FileDialog, Label,
+    MenuButton, Notebook, Orientation, Popover, Window,
 };
 
 fn main() -> glib::ExitCode {
     let canvas_only = std::env::args().any(|a| a == "--canvas-only");
     let popover = std::env::args().any(|a| a == "--popover");
+    let notebook = std::env::args().any(|a| a == "--notebook");
     let app = Application::builder()
         .application_id("org.wayagent.Fixture")
         .build();
@@ -20,6 +21,8 @@ fn main() -> glib::ExitCode {
             build_canvas_window(app);
         } else if popover {
             build_popover_window(app);
+        } else if notebook {
+            build_notebook_window(app);
         } else {
             build_standard_window(app);
         }
@@ -96,6 +99,31 @@ fn build_popover_window(app: &Application) {
     status.set_valign(gtk4::Align::End);
     vbox.append(&status);
     win.set_child(Some(&vbox));
+    win.present();
+}
+
+/// Small controls inside a notebook page with margins; GTK4 misreports their position.
+fn build_notebook_window(app: &Application) {
+    let win = ApplicationWindow::builder()
+        .application(app)
+        .title("wayagent-notebook-fixture")
+        .build();
+    let page = GtkBox::new(Orientation::Vertical, 12);
+    page.set_margin_top(24);
+    page.set_margin_start(24);
+    page.set_margin_end(24);
+    page.append(&CheckButton::with_label("Strict Mode"));
+    let row = GtkBox::new(Orientation::Horizontal, 8);
+    let low = CheckButton::with_label("Low");
+    let high = CheckButton::with_label("High");
+    high.set_group(Some(&low));
+    low.set_active(true);
+    row.append(&low);
+    row.append(&high);
+    page.append(&row);
+    let notebook = Notebook::new();
+    notebook.append_page(&page, Some(&Label::new(Some("Config"))));
+    win.set_child(Some(&notebook));
     win.present();
 }
 

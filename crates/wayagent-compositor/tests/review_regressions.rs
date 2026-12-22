@@ -329,3 +329,27 @@ fn clicks_outside_the_canvas_are_rejected() {
         other => panic!("expected an error, got {other:?}"),
     }
 }
+
+/// GTK4 counts a notebook page's margin twice, which put clicks below small controls.
+#[test]
+fn controls_inside_a_notebook_page_are_hit() {
+    fn find<'a>(nodes: &'a [A11yNode], name: &str) -> Option<&'a A11yNode> {
+        nodes.iter().find_map(|n| {
+            if n.name == name && n.role != "label" { Some(n) } else { find(&n.children, name) }
+        })
+    }
+    let d = Daemon::start("notebook", &["--notebook"]);
+    let checked = |name: &str| d.find(name).states.iter().any(|s| s == "checked");
+
+    d.act_ok(vec![click_ref(&d.find("Strict Mode"))]);
+    poll("Strict Mode checked by ref", || checked("Strict Mode").then_some(()));
+
+    // The boxes shown to agents must point at the same place.
+    let trees = match d.call(ClientMessage::GetState { window_id: None, include_bboxes: true }) {
+        ServerResponse::State { trees, .. } => trees,
+        other => panic!("expected state, got {other:?}"),
+    };
+    let (x, y) = find(&trees[0].nodes, "High").unwrap().bbox.expect("bbox").center();
+    d.act_ok(vec![click(x, y)]);
+    poll("High checked by position", || checked("High").then_some(()));
+}
