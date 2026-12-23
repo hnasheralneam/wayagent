@@ -461,6 +461,7 @@ async fn dispatch_message(
                 dirty: None,
                 pending: Vec::new(),
                 click_done: false,
+                text_entered: false,
                 keys_from: None,
             };
             let events = ctx.event_tx.subscribe();
@@ -1230,6 +1231,9 @@ const MAX_KEYED_TEXT: usize = 256;
 /// Browsers pass the text on to another process before it appears.
 const PASTE_INSERT_DELAY: Duration = Duration::from_millis(200);
 
+/// GTK's file dialogs look up a typed path first and ignore a click on Save until then.
+const TEXT_TO_CLICK_DELAY: Duration = Duration::from_millis(250);
+
 const ARRIVE_TO_SCROLL_DELAY: Duration = Duration::from_millis(50);
 const SHORTCUT_TO_TEXT_DELAY: Duration = Duration::from_millis(300);
 
@@ -1266,6 +1270,7 @@ struct Batch<'a> {
     pending: Vec<(Action, bool)>,
     /// The batch ended with a semantic click that the application has had time to handle.
     click_done: bool,
+    text_entered: bool,
     /// When a focus change made by this batch has had time to happen.
     keys_from: Option<tokio::time::Instant>,
 }
@@ -1281,6 +1286,10 @@ impl Batch<'_> {
                     self.executed += 1;
                 }
                 Action::ClickRef { ref_id, button } => {
+                    if std::mem::take(&mut self.text_entered) {
+                        self.flush().await?;
+                        tokio::time::sleep(TEXT_TO_CLICK_DELAY).await;
+                    }
                     self.let_layout_land(&ref_id).await?;
                     let mut a11y = self.ready_for_semantic_action().await?;
                     if let Some((x, y)) = a11y.closed_list_of(self.window_id, &ref_id).await {
@@ -1341,7 +1350,8 @@ impl Batch<'_> {
                     submit,
                 } => {
                     self.let_layout_land(&ref_id).await?;
-                    self.type_into_ref(&ref_id, text, replace, submit).await?
+                    self.type_into_ref(&ref_id, text, replace, submit).await?;
+                    self.text_entered = true;
                 }
                 Action::TypeText {
                     ref_id: None,

@@ -232,7 +232,7 @@ async fn to_action(mut action: Value, window_id: &str, session: &Session) -> Res
     }
     for name in ["ref_id", "from_ref", "to_ref"] {
         if let Some(target) = fields.get(name).and_then(Value::as_str) {
-            let found = session.ref_named(window_id, target).await?;
+            let found = session.ref_named(window_id, target, op == "type_text").await?;
             fields.insert(name.into(), json!(found));
         }
     }

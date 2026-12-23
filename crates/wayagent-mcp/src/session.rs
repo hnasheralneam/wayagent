@@ -86,7 +86,7 @@ impl Session {
     }
 
     /// The ref of the one element with this name, for agents that name what they see.
-    pub async fn ref_named(&self, window_id: &str, name: &str) -> Result<String> {
+    pub async fn ref_named(&self, window_id: &str, name: &str, for_text: bool) -> Result<String> {
         let is_ref = |s: &str| s.strip_prefix('r').is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
         let name = name.trim().trim_matches(['[', ']']);
         if is_ref(name) {
@@ -108,6 +108,10 @@ impl Session {
             // Browsers often join a control's name with its label or state.
             let part = quoted.trim_matches('"').to_lowercase();
             found = lines.iter().filter(|l| name_of(l).to_lowercase().contains(&part)).collect();
+        }
+        let editable = |l: &&String| l.split_once(name_of(l)).is_some_and(|(_, state)| state.contains(" editable"));
+        if for_text && found.len() > 1 && found.iter().any(editable) {
+            found.retain(editable);
         }
         // A label usually repeats the name of the control it belongs to.
         let control = |l: &&String| {
@@ -441,15 +445,18 @@ mod tests {
         let session = Session::remembering(WayagentClient::new("/nonexistent"));
         let tree = "[r0] frame \"save\"\n[r1] label \"Save\"\n[r2] button \"Save\"\n[r3] button \"Open\"\n[r4] button \"Open\"\n\
                     [r5] menu \"File\" items: [r6] \"Save As...\" [r8] \"Recent\" submenu\n\
-                    [r9] table_cell \"a.txt\"\n  [r10] table_cell \"a.txt\"";
+                    [r9] table_cell \"a.txt\"\n  [r10] table_cell \"a.txt\"\n\
+                    [r11] text \"Name\" focused editable value=\"x\"\n[r12] table_column_header \"Name\"";
         session.shown.as_ref().unwrap().lock().await.trees.insert("w1".into(), lines(tree));
-        assert_eq!(session.ref_named("w1", "save").await.unwrap(), "r2");
-        assert_eq!(session.ref_named("w1", "Open Rec").await.unwrap_err().to_string().contains("no element"), true);
-        assert_eq!(session.ref_named("w1", "Save As...").await.unwrap(), "r6");
-        assert_eq!(session.ref_named("w1", "a.txt").await.unwrap(), "r9");
-        assert_eq!(session.ref_named("w1", "Recent").await.unwrap(), "r8");
-        assert_eq!(session.ref_named("w1", "[r7]").await.unwrap(), "r7");
-        assert!(session.ref_named("w1", "Open").await.unwrap_err().to_string().contains("r4"));
-        assert!(session.ref_named("w1", "Quit").await.is_err());
+        assert_eq!(session.ref_named("w1", "save", false).await.unwrap(), "r2");
+        assert_eq!(session.ref_named("w1", "Open Rec", false).await.unwrap_err().to_string().contains("no element"), true);
+        assert_eq!(session.ref_named("w1", "Save As...", false).await.unwrap(), "r6");
+        assert_eq!(session.ref_named("w1", "a.txt", false).await.unwrap(), "r9");
+        assert_eq!(session.ref_named("w1", "Recent", false).await.unwrap(), "r8");
+        assert_eq!(session.ref_named("w1", "[r7]", false).await.unwrap(), "r7");
+        assert!(session.ref_named("w1", "Open", false).await.unwrap_err().to_string().contains("r4"));
+        assert!(session.ref_named("w1", "Name", false).await.is_err());
+        assert_eq!(session.ref_named("w1", "Name", true).await.unwrap(), "r11");
+        assert!(session.ref_named("w1", "Quit", false).await.is_err());
     }
 }
