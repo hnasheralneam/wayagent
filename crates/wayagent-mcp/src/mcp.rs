@@ -102,7 +102,7 @@ pub fn tool_definitions() -> Value {
                                 "op": { "type": "string", "enum": ["click_ref", "double_click", "type_text", "press_key", "drag_ref", "click_pos", "drag", "scroll"] },
                                 "ref_id": { "type": "string", "description": "Element from the tree, e.g. \"r5\", or its exact name if that is unique. type_text without it goes to whatever has the focus." },
                                 "text": { "type": "string", "description": "Without ref_id, tabs press Tab and line breaks Return: \"15\\t27\\n8\\t9\\n\" fills two spreadsheet rows from the selected cell." },
-                                "replace": { "type": "boolean", "description": "Replace the field's contents instead of appending." },
+                                "replace": { "type": "boolean", "description": "Replace the field's contents (true) or append (false). Default: replace in a one-line field with submit, otherwise append." },
                                 "submit": { "type": "boolean" },
                                 "keysym": { "type": "string", "description": "Key or shortcut, e.g. \"Return\", \"Tab\", \"ctrl+s\"." },
                                 "button": { "type": "string", "enum": ["left", "right", "middle"] },
@@ -243,7 +243,7 @@ async fn to_action(mut action: Value, window_id: &str, session: &Session) -> Res
 /// Tabs typed at the focus are meant as the Tab key, and line breaks between them as Return:
 /// that fills the cells of a spreadsheet or the fields of a form.
 fn with_tab_keys(action: Action) -> Vec<Action> {
-    let Action::TypeText { ref_id: None, text, replace: false, submit } = &action else {
+    let Action::TypeText { ref_id: None, text, replace: None | Some(false), submit } = &action else {
         return vec![action];
     };
     if !text.contains('\t') {
@@ -255,7 +255,7 @@ fn with_tab_keys(action: Action) -> Vec<Action> {
     while !rest.is_empty() {
         let end = rest.find(['\t', '\n']).unwrap_or(rest.len());
         if end > 0 {
-            keys.push(Action::TypeText { ref_id: None, text: rest[..end].into(), replace: false, submit: false });
+            keys.push(Action::TypeText { ref_id: None, text: rest[..end].into(), replace: None, submit: false });
         }
         match rest[end..].chars().next() {
             Some('\t') => keys.push(press("Tab")),

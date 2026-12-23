@@ -1353,6 +1353,16 @@ impl Batch<'_> {
                     submit,
                 } => {
                     self.let_layout_land(&ref_id).await?;
+                    let replace = match replace {
+                        Some(replace) => replace,
+                        // A person who confirms a one-line field with Return means what they
+                        // typed, not that behind what was there: an address, a cell, a search.
+                        None if submit => {
+                            let a11y = self.ready_for_semantic_action().await?;
+                            a11y.is_one_line_field(self.window_id, &ref_id).await
+                        }
+                        None => false,
+                    };
                     self.type_into_ref(&ref_id, text, replace, submit).await?;
                     self.text_entered = true;
                 }
@@ -1362,7 +1372,7 @@ impl Batch<'_> {
                     replace,
                     submit,
                 } => {
-                    self.type_into_focus(text, replace, submit).await?;
+                    self.type_into_focus(text, replace.unwrap_or(false), submit).await?;
                     self.text_entered = true;
                 }
                 key @ Action::PressKey { .. } => {
@@ -1550,7 +1560,7 @@ impl Batch<'_> {
         let typing = |text: String, replace| Action::TypeText {
             ref_id: None,
             text,
-            replace,
+            replace: Some(replace),
             submit: false,
         };
         let by_key = text.len() <= MAX_KEYED_TEXT && crate::input::can_type_by_key(&text);
@@ -1599,7 +1609,7 @@ impl Batch<'_> {
             let typing = Action::TypeText {
                 ref_id: None,
                 text: piece.iter().collect(),
-                replace: false,
+                replace: None,
                 submit: false,
             };
             self.pending.push((typing, false));

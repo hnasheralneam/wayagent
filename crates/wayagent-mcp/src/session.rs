@@ -356,8 +356,18 @@ fn is_window(role: &str) -> bool {
     matches!(role, "application" | "frame" | "window" | "dialog" | "alert" | "file_chooser" | "root_pane")
 }
 
-/// The elements a line describes: itself, and for a menu the entries it lists.
+/// The elements a line describes: itself, for a menu the entries it lists, for a row its cells.
 fn elements(line: &str) -> Vec<String> {
+    if role(line) == "row" {
+        let cells = line.trim_start().split(" | [r").enumerate();
+        return cells
+            .filter_map(|(i, cell)| {
+                let (id, rest) = cell.split_once("] ")?;
+                let id = id.trim_start_matches("[r");
+                Some(format!("[r{id}] cell {}", if i == 0 { rest.strip_prefix("row ")? } else { rest }))
+            })
+            .collect();
+    }
     let Some((menu, items)) = menu_items(line) else {
         return vec![line.to_string()];
     };
@@ -416,6 +426,12 @@ mod tests {
 
     fn lines(text: &str) -> Vec<String> {
         text.lines().map(String::from).collect()
+    }
+
+    #[test]
+    fn rows_list_their_cells() {
+        let cells = elements("  [r1] row \"1\" | [r2] \"Region\" selected | [r3] \"\"");
+        assert_eq!(cells, ["[r1] cell \"1\"", "[r2] cell \"Region\" selected", "[r3] cell \"\""]);
     }
 
     #[test]

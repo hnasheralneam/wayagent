@@ -140,8 +140,10 @@ pub enum Action {
         #[serde(default)]
         ref_id: Option<String>,
         text: String,
-        #[serde(default)]
-        replace: bool,
+        /// Whether to overwrite the contents. Without a choice, text that is submitted from a
+        /// one-line field overwrites them and any other text is appended.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        replace: Option<bool>,
         #[serde(default)]
         submit: bool,
     },

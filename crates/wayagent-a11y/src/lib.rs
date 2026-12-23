@@ -108,6 +108,8 @@ struct RawNode {
     bbox: Option<Rect>,
     actions: Vec<String>,
     omitted_children: Option<usize>,
+    /// Set for a table whose children are its cells, row by row.
+    columns: Option<usize>,
     child_ids: Vec<ObjectId>,
     children: Vec<usize>,
 }
@@ -733,6 +735,12 @@ impl A11yBridge {
             tokio::join!(actions, value, children, own_text);
         let name = own_text.unwrap_or(name);
 
+        let columns = if role == Role::Table && (4..=MAX_CHILDREN).contains(&children.len()) {
+            self.columns_of(id, children.len()).await
+        } else {
+            None
+        };
+
         let bbox = if interfaces.contains(Interface::Component)
             && (include_bboxes || !actions.is_empty() || value_len.is_some() || is_canvas(role))
         {
@@ -766,6 +774,7 @@ impl A11yBridge {
             bbox,
             actions,
             omitted_children,
+            columns,
             child_ids,
             children: Vec::new(),
         })
@@ -1068,7 +1077,26 @@ impl A11yBridge {
         Ok(false)
     }
 
-    /// Length and text of a field. The text of a password field is not read.
+    /// The number of columns, if the table's children are its cells and nothing else.
+    async fn columns_of(&self, id: &ObjectId, children: usize) -> Option<usize> {
+        let table = proxy!(self, TableProxy, id)?;
+        let (rows, columns) = tokio::join!(table.n_rows(), table.n_columns());
+        let (rows, columns) = (usize::try_from(rows.ok()?).ok()?, usize::try_from(columns.ok()?).ok()?);
+        (rows > 1 && columns > 1 && rows.checked_mul(columns) == Some(children)).then_some(columns)
+    }
+
+    /// Whether the element is a field for one line of text.
+    pub async fn is_one_line_field(&self, window_id: &str, ref_id: &str) -> bool {
+        let key = (window_id.to_string(), ref_id.to_string());
+        let Some(node) = self.ref_table.read().await.get(&key).cloned().filter(|node| node.is_text && !node.is_prose) else {
+            return false;
+        };
+        let id = (node.bus_name, node.object_path);
+        let states = async { proxy!(self, AccessibleProxy, &id)?.get_state().await.ok() }.await;
+        // GTK4 does not mark the fields that hold one line, but all toolkits mark the others.
+        states.is_some_and(|s| s.contains(State::Editable) && !s.contains(State::MultiLine))
+    }
+
     /// The filled cells of a spreadsheet that are on screen, as `A1=15 B1=27`.
     async fn filled_cells(&self, id: &ObjectId) -> Option<String> {
         let area = self.reported_extents(id).await?;
@@ -1103,6 +1131,7 @@ impl A11yBridge {
         Some(filled.join(" ").chars().take(MAX_PAGE_CHARS).collect()).filter(|s: &String| !s.is_empty())
     }
 
+    /// Length and text of a field. The text of a password field is not read.
     async fn contents(&self, id: &ObjectId) -> Option<(i32, Option<String>)> {
         let len = self.char_count(id).await?;
         let role = proxy!(self, AccessibleProxy, id)?.get_role().await.ok()?;
@@ -1456,6 +1485,7 @@ fn build_tree(
     let mut top = Vec::new();
     for index in order {
         let node = &mut raw[index];
+        let complete = node.children.iter().all(|&child| keep[child]);
         let children: Vec<A11yNode> = std::mem::take(&mut node.children)
             .into_iter()
             .flat_map(|child| std::mem::take(&mut built[child]))
@@ -1497,6 +1527,7 @@ fn build_tree(
                 }),
                 actions: std::mem::take(&mut node.actions),
                 omitted_children: node.omitted_children,
+                columns: node.columns.filter(|_| complete),
                 children,
             }]
         } else {
@@ -1700,6 +1731,32 @@ fn repeats(parent: &A11yNode, child: &A11yNode) -> bool {
         && child.states.iter().all(|state| state == "enabled")
 }
 
+/// A cell that says all there is to it in its name.
+fn is_plain_cell(n: &A11yNode) -> bool {
+    matches!(n.role.as_str(), "text" | "label" | "static" | "table_cell")
+        && n.children.is_empty()
+        && n.bbox.is_none()
+        && n.omitted_children.is_none()
+        && !n.states.iter().any(|state| state == "editable")
+        && n.value.as_ref().is_none_or(|value| *value == n.name)
+}
+
+/// The cells of a table, one line per row: `[r1] row "North" | [r2] "120"`.
+fn format_rows(cells: &[A11yNode], columns: usize, indent: usize, out: &mut String) {
+    for row in cells.chunks(columns) {
+        for (i, cell) in row.iter().enumerate() {
+            out.push_str(&if i == 0 { "  ".repeat(indent) } else { " | ".into() });
+            out.push_str(&format!("[{}]{}", cell.ref_id, if i == 0 { " row" } else { "" }));
+            out.push_str(&format!(" \"{}\"", cell.name.replace('"', "\\\"")));
+            for st in cell.states.iter().filter(|st| *st != "enabled") {
+                out.push(' ');
+                out.push_str(st);
+            }
+        }
+        out.push('\n');
+    }
+}
+
 /// One line per element. The entries of a menu bar's menus share the line of their menu:
 /// office applications have hundreds, one line each would be most of the tree.
 fn format_nodes(nodes: &[A11yNode], indent: usize, in_menu_bar: bool, out: &mut String) {
@@ -1746,6 +1803,10 @@ fn format_nodes(nodes: &[A11yNode], indent: usize, in_menu_bar: bool, out: &mut 
             }
         }
         out.push('\n');
+        if let Some(columns) = n.columns.filter(|_| n.children.iter().all(is_plain_cell)) {
+            format_rows(&n.children, columns, indent + 1, out);
+            continue;
+        }
         // What the window shows comes first: readers who cut a long tree short lose the menus.
         let (menus, content): (Vec<&A11yNode>, Vec<&A11yNode>) =
             below.into_iter().partition(|child| child.role == "menu_bar");
@@ -1770,6 +1831,7 @@ mod tests {
             bbox,
             actions: actions.into_iter().map(String::from).collect(),
             omitted_children: None,
+            columns: None,
             children: vec![],
         }
     }
@@ -1817,6 +1879,21 @@ mod tests {
         format_nodes(&[node("r9", "menu_bar", "", vec![file]), choice], 0, false, &mut out);
         assert_eq!(out, "[r9] menu_bar\n  [r1] menu \"File\" items: [r2] \"Open...\" [r4] \"Recent\" submenu\n    \
                          [r5] menu \"Export\" items: [r6] \"PDF\"\n[r7] menu \"Colour\"\n  [r8] menu_item \"Red\"\n");
+    }
+
+    #[test]
+    fn plain_tables_are_listed_by_row() {
+        let cell = |id: &str, name: &str| A11yNode { role: "text".into(), ..mk_node(id, name, vec![], None) };
+        let cells = vec![cell("r1", "1"), cell("r2", "Region"), cell("r3", "2"), cell("r4", "North")];
+        let mut table = mk_node("r5", "Preview", vec![], None);
+        (table.role, table.columns, table.children) = ("table".into(), Some(2), cells);
+        let mut out = String::new();
+        format_nodes(&[table.clone()], 0, false, &mut out);
+        assert_eq!(out, "[r5] table \"Preview\"\n  [r1] row \"1\" | [r2] \"Region\"\n  [r3] row \"2\" | [r4] \"North\"\n");
+        table.children[3].states.push("editable".into());
+        out.clear();
+        format_nodes(&[table], 0, false, &mut out);
+        assert_eq!(out.lines().count(), 5);
     }
 
     #[test]
@@ -1926,6 +2003,7 @@ mod tests {
             bbox: None,
             actions: vec![],
             omitted_children: None,
+            columns: None,
             child_ids: vec![],
             children,
         };
@@ -1957,6 +2035,7 @@ mod tests {
             bbox: None,
             actions: vec![],
             omitted_children: None,
+            columns: None,
             child_ids: vec![],
             children,
         };
@@ -2038,6 +2117,7 @@ mod tests {
             bbox: None,
             actions: vec![],
             omitted_children: None,
+            columns: None,
             child_ids: vec![],
             children,
         };
@@ -2072,6 +2152,7 @@ mod tests {
             bbox: None,
             actions: vec![],
             omitted_children: None,
+            columns: None,
             child_ids: vec![],
             children,
         };

@@ -190,7 +190,7 @@ fn type_ref(node: &A11yNode, text: &str, replace: bool) -> Action {
     Action::TypeText {
         ref_id: Some(node.ref_id.clone()),
         text: text.into(),
-        replace,
+        replace: Some(replace),
         submit: false,
     }
 }
@@ -248,6 +248,23 @@ fn popovers_are_drawn_once_and_receive_pointer_input() {
 }
 
 #[test]
+fn submitted_text_overwrites_a_one_line_field_unless_told_to_append() {
+    let d = Daemon::start("overwrite", &[]);
+    let submit = |text: &str, replace| Action::TypeText {
+        ref_id: Some(d.find("Document").ref_id),
+        text: text.into(),
+        replace,
+        submit: true,
+    };
+    d.act_ok(vec![submit("B6", None)]);
+    d.stable_rev();
+    assert_eq!(d.find("Document").value.as_deref(), Some("B6"));
+    d.act_ok(vec![submit("7", Some(false))]);
+    d.stable_rev();
+    assert_eq!(d.find("Document").value.as_deref(), Some("B67"));
+}
+
+#[test]
 fn replace_false_appends_to_existing_text() {
     let d = Daemon::start("append", &[]);
     let entry = d.find("Document");
@@ -265,7 +282,7 @@ fn replace_false_appends_to_existing_text() {
     let paste = |text: &str, replace| Action::TypeText {
         ref_id: None,
         text: text.into(),
-        replace,
+        replace: Some(replace),
         submit: false,
     };
     let backspace = Action::PressKey { keysym: "BackSpace".into(), modifiers: vec![] };
@@ -574,7 +591,7 @@ fn dragging_scrolling_and_typing_after_a_shortcut_reach_the_application() {
     let address = "http://127.0.0.1:8000/a-path/that-is-longer-than-one-piece?q=1";
     act(vec![
         Action::PressKey { keysym: "ctrl+l".into(), modifiers: vec![] },
-        Action::TypeText { ref_id: None, text: address.into(), replace: false, submit: false },
+        Action::TypeText { ref_id: None, text: address.into(), replace: None, submit: false },
     ]);
     wait_for(address);
 }

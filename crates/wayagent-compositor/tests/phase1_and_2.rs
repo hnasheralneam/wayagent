@@ -198,7 +198,7 @@ fn phase1_and_2_headless_gtk4_render_locking_and_idle_cpu() {
                 Action::TypeText {
                     ref_id: None,
                     text: "HELLO-WAYAGENT".into(),
-                    replace: false,
+                    replace: Some(false),
                     submit: false,
                 },
             ],

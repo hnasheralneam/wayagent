@@ -53,6 +53,9 @@ pub struct A11yNode {
     /// Children left out because there are too many to list (e.g. spreadsheet cells).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub omitted_children: Option<usize>,
+    /// Set for a table whose children are its cells, row by row.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub columns: Option<usize>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub children: Vec<A11yNode>,
 }

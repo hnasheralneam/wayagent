@@ -322,7 +322,7 @@ async fn handle_ws(socket: WebSocket, state: Arc<AppState>) {
                                 let _ = state.event_tx.send(TakeoverEvent::Input(Action::ClickPos { x, y, button })).await;
                             }
                             Ok(TakeoverClientMsg::Text { text }) => {
-                                let _ = state.event_tx.send(TakeoverEvent::Input(Action::TypeText { ref_id: None, text, replace: false, submit: false })).await;
+                                let _ = state.event_tx.send(TakeoverEvent::Input(Action::TypeText { ref_id: None, text, replace: None, submit: false })).await;
                             }
                             Ok(TakeoverClientMsg::Key { keysym, modifiers }) => {
                                 let _ = state.event_tx.send(TakeoverEvent::Input(Action::PressKey { keysym, modifiers })).await;

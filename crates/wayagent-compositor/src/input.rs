@@ -121,7 +121,7 @@ pub fn execute_action(
             submit,
             ..
         } => {
-            if *replace {
+            if *replace == Some(true) {
                 send_evdev_key_tap(state, KEY_A, &[Modifier::Ctrl]);
                 send_evdev_key_tap(state, KEY_BACKSPACE, &[]);
             }

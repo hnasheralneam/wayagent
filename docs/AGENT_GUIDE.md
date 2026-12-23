@@ -75,7 +75,7 @@ Opens files and folders, edits cells. `x` and `y` instead of `ref_id` for canvas
 ```json
 { "op": "type_text", "ref_id": "r2", "text": "WayAgent-Bench-42", "replace": true, "submit": false }
 ```
-- **Always set `"replace": true`** when replacing pre-filled input text. With `"replace": false`, text is appended to the existing value.
+- **Always set `"replace": true`** when replacing pre-filled input text. With `"replace": false`, text is appended to the existing value. Without `replace`, text is appended too, except in a one-line field with `"submit": true`: there it overwrites, as in an address bar or a name box.
 - Without `ref_id`, tabs press Tab and line breaks Return: `"15\t27\n8\t9\n"` fills two spreadsheet rows, starting at the selected cell.
 - Without `ref_id`, text goes to whatever has the focus, as key presses. Multi-line, non-ASCII or very long text (over 256 characters) is pasted instead. `ERR_TIMEOUT` means nothing accepted the paste: focus a text field first.
 
@@ -188,6 +188,6 @@ Some icon views list no files. Switch to the list view (`press_key ctrl+2` in Th
 | --- | --- | --- |
 | Calling `desktop_snapshot(mode="full")` on every turn | Wastes thousands of vision tokens and slows inference 2–5×. | Read the tree in the answers. Only snapshot when semantic nodes are missing. |
 | Calling `desktop_state` after every action | Costs a turn and repeats what you have. | The answer to each action already shows the changes. |
-| Typing into a pre-filled field without `replace: true` | Appends text to existing value (`initial-contentNewText`). | Pass `"replace": true` in `type_text`. |
+| Typing into a pre-filled field without `replace: true` or `submit: true` | Appends text to existing value (`initial-contentNewText`). | Pass `"replace": true` in `type_text`. |
 | Trying to click through a visual GTK Save dialog | Apps that use the file portal open no dialog window; `wayagent-portal` intercepts it on D-Bus. | Answer the `portal_request` with `desktop_portal_respond`. |
 | Driving Inkscape/GIMP GUI to generate a simple SVG/poster | Small/medium models burn 3–7× more tokens and often fail. | Generate the SVG/HTML directly unless the user specifically requires GUI editing. |
