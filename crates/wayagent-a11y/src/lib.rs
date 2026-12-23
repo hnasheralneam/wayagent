@@ -164,6 +164,16 @@ pub enum ClickRefOutcome {
     PickOption(i32),
 }
 
+/// A dialog can be larger than the screen. Its buttons outside are pressed by key; they have
+/// been given the focus by [`A11yBridge::leave_text_field`].
+fn click_or_press(node: &ResolvedRef, x: i32, y: i32) -> ClickRefOutcome {
+    let (width, height) = node.canvas;
+    if node.is_plain_button && !((0..width).contains(&x) && (0..height).contains(&y)) {
+        return ClickRefOutcome::PressShortcut("space".into(), Vec::new());
+    }
+    ClickRefOutcome::FallbackClickPos(x, y)
+}
+
 #[derive(Clone)]
 pub struct A11yBridge {
     conn: Connection,
@@ -387,7 +397,7 @@ impl A11yBridge {
         };
 
         let children = children_of(&proxy).await;
-        if children.len() <= 1 || title.is_empty() {
+        if children.len() <= 1 {
             return vec![(app_bus.to_string(), app_path.to_string())];
         }
 
@@ -405,7 +415,13 @@ impl A11yBridge {
             {
                 if let Ok(cp) = cp.await {
                     let ch_name = cp.name().await.unwrap_or_default();
-                    if ch_name == title {
+                    if title.is_empty() {
+                        // Questions often have no title, neither here nor as a window.
+                        let role = cp.get_role().await;
+                        if ch_name.is_empty() && matches!(role, Ok(Role::Dialog | Role::Alert)) {
+                            exact_matches.push((child_bus.to_string(), child_path.to_string()));
+                        }
+                    } else if ch_name == title {
                         exact_matches.push((child_bus.to_string(), child_path.to_string()));
                     } else if !ch_name.is_empty()
                         && (ch_name.to_ascii_lowercase().contains(&title_lower)
@@ -833,8 +849,7 @@ impl A11yBridge {
             self.leave_text_field(&resolved).await;
             let (dx, dy) = self.duplicated_offset(&resolved).await;
             let (cx, cy) = bbox.center();
-            let (cx, cy) = (cx - dx, cy - dy);
-            return Ok(ClickRefOutcome::FallbackClickPos(cx, cy));
+            return Ok(click_or_press(&resolved, cx - dx, cy - dy));
         }
 
         Err(anyhow!(
@@ -924,7 +939,7 @@ impl A11yBridge {
         if let Some(bbox) = bbox.filter(|_| resolved.is_plain_button) {
             self.leave_text_field(resolved).await;
             let (x, y) = bbox.center();
-            return Some(ClickRefOutcome::FallbackClickPos(x, y));
+            return Some(click_or_press(resolved, x, y));
         }
         let id = (resolved.bus_name.clone(), resolved.object_path.clone());
         // "activate" of a row or cell reports success but selects nothing.
@@ -1712,7 +1727,10 @@ fn format_nodes(nodes: &[A11yNode], indent: usize, in_menu_bar: bool, out: &mut 
             }
         }
         out.push('\n');
-        for child in below.into_iter().filter(|child| !repeats(n, child)) {
+        // What the window shows comes first: readers who cut a long tree short lose the menus.
+        let (menus, content): (Vec<&A11yNode>, Vec<&A11yNode>) =
+            below.into_iter().partition(|child| child.role == "menu_bar");
+        for child in content.into_iter().chain(menus).filter(|child| !repeats(n, child)) {
             format_nodes(std::slice::from_ref(child), indent + 1, in_menu_bar, out);
         }
     }
@@ -1780,6 +1798,15 @@ mod tests {
         format_nodes(&[node("r9", "menu_bar", "", vec![file]), choice], 0, false, &mut out);
         assert_eq!(out, "[r9] menu_bar\n  [r1] menu \"File\" items: [r2] \"Open...\" [r4] \"Recent\" submenu\n    \
                          [r5] menu \"Export\" items: [r6] \"PDF\"\n[r7] menu \"Colour\"\n  [r8] menu_item \"Red\"\n");
+    }
+
+    #[test]
+    fn menu_bars_come_last() {
+        let node = |id: &str, role: &str, children| A11yNode { role: role.into(), children, ..mk_node(id, "", vec![], None) };
+        let frame = node("r1", "frame", vec![node("r2", "menu_bar", vec![]), node("r3", "table", vec![])]);
+        let mut out = String::new();
+        format_nodes(&[frame], 0, false, &mut out);
+        assert_eq!(out, "[r1] frame\n  [r3] table\n  [r2] menu_bar\n");
     }
 
     #[test]

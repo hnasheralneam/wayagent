@@ -24,6 +24,11 @@ def web(browser, page, goal, expected, setup=SITE):
     )
 
 
+XLSX = (
+    "python3 -c \"import re,zipfile;x=zipfile.ZipFile('/tmp/files/sales.xlsx').read('xl/worksheets/sheet1.xml').decode();"
+    "c=re.search('<c r=.B6.[^>]*>(.*?)</c>',x)[1];print('SUM' in c, re.search('<v>(.*?)</v>',c)[1])\""
+)
+
 TASKS = {
     "shop": web(
         CHROMIUM, "shop",
@@ -86,6 +91,12 @@ TASKS = {
         setup="mkdir -p /tmp/files; cp " + HERE + "/invoice.pdf /tmp/files/",
         goal="Launch `evince /tmp/files/invoice.pdf` and read the invoice. Then launch `mousepad {out}`, write only the total amount to pay, as a number with two decimals and without the currency, and save the file.",
         expected_exact="1284.60",
+    ),
+    "sales": dict(
+        setup="mkdir -p /tmp/files; printf 'Region,Units\\nNorth,120\\nSouth,75\\nEast,240\\nWest,58\\n' > /tmp/files/sales.csv",
+        goal="Launch `libreoffice --calc --norestore --nologo /tmp/files/sales.csv`. In cell B6 add a formula with the sum of the units, and save the sheet as the Excel file /tmp/files/sales.xlsx.",
+        collect=XLSX,
+        expected_exact="True 493",
     ),
 }
 # The highest unpaid total, computed the same way as on the page.
