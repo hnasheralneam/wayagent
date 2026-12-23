@@ -518,7 +518,26 @@ impl A11yBridge {
             }
             level = next;
         }
+        self.drop_unseen_menu_bars(&mut nodes).await;
         nodes
+    }
+
+    /// LibreOffice also lists the menu bar that GTK's replaces. It has no height, its entries
+    /// do nothing, and it makes their names ambiguous.
+    async fn drop_unseen_menu_bars(&self, nodes: &mut [RawNode]) {
+        let bars: Vec<usize> = (0..nodes.len()).filter(|&i| nodes[i].role == Role::MenuBar).collect();
+        if bars.len() < 2 {
+            return;
+        }
+        let mut unseen = Vec::new();
+        for &bar in &bars {
+            if self.reported_extents(&nodes[bar].id).await.is_none() {
+                unseen.push(bar);
+            }
+        }
+        if unseen.len() < bars.len() {
+            nodes.iter_mut().for_each(|n| n.children.retain(|c| !unseen.contains(c)));
+        }
     }
 
     /// A page drawn by another process gives positions relative to itself. Remember where

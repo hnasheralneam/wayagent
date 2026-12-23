@@ -207,9 +207,12 @@ impl Session {
 
     /// Add to `answer` what is on the desktop now, as far as the agent has not seen it.
     pub async fn add_news(&self, answer: &mut Map<String, Value>, pace: Pace) -> News {
-        let Some((rev, windows, trees)) = self.look(pace).await else {
+        let Some((rev, windows, mut trees)) = self.look(pace).await else {
             return News::default();
         };
+        // A dialog has to be dealt with before the window it covers.
+        let is_dialog = |id: &str| windows.iter().any(|w| w.window_id == id && w.parent_window_id.is_some());
+        trees.sort_by_key(|t| !is_dialog(&t.window_id));
         let nothing = Shown::default();
         let mut guard = match &self.shown {
             Some(shown) => Some(shown.lock().await),
