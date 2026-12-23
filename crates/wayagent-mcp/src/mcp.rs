@@ -23,6 +23,7 @@ use wayagent_proto::{
 use crate::client::WayagentClient;
 use crate::session::{News, Pace, Session};
 
+const PICTURE_NOTE: &str = "the whole window as it is now; its pixels are the x and y of click_pos and drag";
 /// Browsers and office suites need several seconds on a slow machine.
 const LAUNCH_LIMIT: Duration = Duration::from_secs(15);
 const EMPTY_WINDOW_LIMIT: Duration = Duration::from_secs(3);
@@ -118,8 +119,7 @@ pub fn tool_definitions() -> Value {
                             }
                         }
                     },
-                    "expected_rev": { "type": "integer", "description": "Only to override: by default the state_rev of the last answer. If a window opened or the targeted elements changed since, nothing is done and the new state is returned." },
-                    "return_dirty_crop": { "type": "boolean", "description": "Also return a picture of the area that was redrawn." }
+                    "expected_rev": { "type": "integer", "description": "Only to override: by default the state_rev of the last answer. If a window opened or the targeted elements changed since, nothing is done and the new state is returned." }
                 }
             }
         },
@@ -322,9 +322,14 @@ async fn with_news(response: &ServerResponse, session: &Session, pace: Pace) -> 
 /// What the tree cannot show, so that the agent need not ask for it.
 async fn add_picture(result: &mut Value, client: &WayagentClient, window_id: String) {
     let snapshot = ClientMessage::Snapshot { window_id, region: SnapshotRegion::Full, grid_overlay: false };
-    if let (Ok((_, Some(bytes))), Some(content)) = (client.call(snapshot).await, result["content"].as_array_mut()) {
-        content.push(image_content(&bytes));
+    let (Ok((_, Some(bytes))), Some(content)) = (client.call(snapshot).await, result["content"].as_array_mut()) else {
+        return;
+    };
+    if let Some(Ok(mut answer)) = content[0]["text"].as_str().map(serde_json::from_str::<Value>) {
+        answer["picture"] = json!(PICTURE_NOTE);
+        content[0]["text"] = json!(answer.to_string());
     }
+    content.push(image_content(&bytes));
 }
 
 fn text_result(is_error: bool, answer: &Value) -> Value {
@@ -435,15 +440,15 @@ async fn call_tool(name: &str, args: Value, session: &Session) -> Result<Value> 
             let positional = actions.iter().any(|a| matches!(a, Action::ClickPos { .. } | Action::Drag { .. } | Action::DoubleClick { ref_id: None, .. }));
             let current = session.last_rev().await == Some(expected_rev);
             let (mut rev, mut left, mut executed) = (expected_rev, actions, 0);
-            let (mut resp, img_bytes) = loop {
+            let mut resp = loop {
                 let batch = ClientMessage::ExecuteBatch {
                     expected_rev: rev,
                     window_id: window_id.clone(),
                     actions: left.clone(),
                     wait_settle_ms,
-                    return_dirty_crop,
+                    return_dirty_crop: false,
                 };
-                let (mut resp, image) = client.call(batch).await?;
+                let (mut resp, _) = client.call(batch).await?;
                 let ran = match &mut resp {
                     ServerResponse::Error { error } => error.executed_actions.unwrap_or(0),
                     ServerResponse::BatchResult { executed_actions, .. } => *executed_actions,
@@ -461,7 +466,7 @@ async fn call_tool(name: &str, args: Value, session: &Session) -> Result<Value> 
                         }
                     }
                 }
-                break (resp, image);
+                break resp;
             };
             match &mut resp {
                 ServerResponse::Error { error } => error.executed_actions = Some(executed),
@@ -471,9 +476,9 @@ async fn call_tool(name: &str, args: Value, session: &Session) -> Result<Value> 
             let is_error = matches!(resp, ServerResponse::Error { .. });
             let (answer, news) = with_news(&resp, session, pace).await;
             let mut result = text_result(is_error, &answer);
-            if let (Some(bytes), Some(content)) = (&img_bytes, result["content"].as_array_mut()) {
-                content.push(image_content(bytes));
-            } else if let Some(window) = news.unlisted.or((positional && news.nothing_new && !is_error).then_some(window_id)) {
+            // Asked for or needed, the picture is taken after the application has redrawn.
+            let wanted = return_dirty_crop || (positional && news.nothing_new && !is_error);
+            if let Some(window) = news.unlisted.or(wanted.then_some(window_id)) {
                 add_picture(&mut result, client, window).await;
             }
             Ok(result)

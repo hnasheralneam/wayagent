@@ -11,7 +11,7 @@ This page is written **specifically for LLM agents** interacting with Linux desk
 | Tool | Purpose | Vision Tokens |
 | --- | --- | :---: |
 | `desktop_launch(cmd, env?)` | Start an application, wait for its window (up to 15 s) and return its element tree. | 0 |
-| `desktop_act(actions[], window_id?, expected_rev?, wait_settle_ms?, return_dirty_crop?)` | Do one or more things in a window and return what changed. | 0 (unless `return_dirty_crop: true`) |
+| `desktop_act(actions[], window_id?, expected_rev?, wait_settle_ms?, return_dirty_crop?)` | Do one or more things in a window and return what changed. | 0 (unless the tree has nothing to show, or `return_dirty_crop: true`: then a picture of the window) |
 | `desktop_state(window_id?, include_bboxes?)` | All windows and full trees. Needed only when you lost track, or for positions. | 0 |
 | `desktop_wait(condition, timeout_ms)` | Block cleanly until `portal_request`, `settled`, `window_opened`, `tree_changed`, or `human_takeover_completed`. | 0 |
 | `desktop_portal_respond(request_id, paths[] \| cancel)` | Satisfy an intercepted File Open/Save or OpenURI dialog directly without any file-picker UI. | 0 |
