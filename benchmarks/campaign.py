@@ -63,7 +63,7 @@ def tasks():
         for backend, tip in [
             (
                 "wayagent",
-                "Use refs from the element trees; use desktop_snapshot only for what they lack. Answer a portal_request with desktop_portal_respond.",
+                "Use refs from the element trees; use desktop_snapshot only for what they lack.",
             ),
             (
                 "regular",

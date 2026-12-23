@@ -17,11 +17,11 @@ use subtle::ConstantTimeEq;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tracing::info;
 use wayagent_proto::{
-    Action, ClientMessage, PortalReply, ServerResponse, SnapshotMode, SnapshotRegion, WaitCondition,
+    Action, ClientMessage, ErrorCode, PortalReply, ServerResponse, SnapshotMode, SnapshotRegion, WaitCondition,
 };
 
 use crate::client::WayagentClient;
-use crate::session::Session;
+use crate::session::{News, Session, LAUNCH_LOOK_INTERVAL, LOOK_INTERVAL};
 
 /// Browsers and office suites need several seconds on a slow machine.
 const LAUNCH_LIMIT: Duration = Duration::from_secs(15);
@@ -74,7 +74,7 @@ pub fn tool_definitions() -> Value {
     json!([
         {
             "name": "desktop_launch",
-            "description": "Start an application, wait for its window and return it with its element tree. No need to call desktop_state afterwards. Example: {\"cmd\": [\"firefox-esr\", \"https://example.org\"]}",
+            "description": "Start an application, wait for its window and return it with its element tree. No need to call desktop_state afterwards; if the window has little to list, such as a canvas, a picture is attached. Example: {\"cmd\": [\"firefox-esr\", \"https://example.org\"]}",
             "inputSchema": {
                 "type": "object",
                 "required": ["cmd"],
@@ -86,7 +86,7 @@ pub fn tool_definitions() -> Value {
         },
         {
             "name": "desktop_act",
-            "description": "Do one or more things in a window, in order, and return what changed: new or changed lines of the element trees, opened or closed windows, and a waiting file dialog as portal_request. The answer shows the current contents, so there is no need to check with desktop_state or desktop_snapshot. Put everything you can already foresee in one call. Example: {\"actions\": [{\"op\": \"type_text\", \"ref_id\": \"r4\", \"text\": \"Ada\", \"replace\": true}, {\"op\": \"click_ref\", \"ref_id\": \"r7\"}]}\nOps: click_ref (ref_id) | type_text (text; ref_id, replace, submit = press Return after) | press_key (keysym) | drag_ref (from_ref, to_ref) | click_pos (x, y or cell) | drag (x1, y1, x2, y2) | scroll (x, y, dx, dy) | wait_ms (ms)",
+            "description": "Do one or more things in a window, in order, and return what changed: new or changed lines of the element trees, opened or closed windows, and a waiting file dialog as portal_request. The answer shows the current contents, so there is no need to check with desktop_state or desktop_snapshot; if the tree shows nothing, a picture is attached. Put everything you can already foresee in one call. Example: {\"actions\": [{\"op\": \"type_text\", \"ref_id\": \"r4\", \"text\": \"Ada\", \"replace\": true}, {\"op\": \"click_ref\", \"ref_id\": \"r7\"}]}\nOps: click_ref (ref_id) | type_text (text; ref_id, replace, submit = press Return after) | press_key (keysym) | drag_ref (from_ref, to_ref) | click_pos (x, y or cell) | drag (x1, y1, x2, y2) | scroll (x, y, dx, dy) | wait_ms (ms)",
             "inputSchema": {
                 "type": "object",
                 "required": ["actions"],
@@ -120,7 +120,7 @@ pub fn tool_definitions() -> Value {
                             }
                         }
                     },
-                    "expected_rev": { "type": "integer", "description": "Only to override: by default the state_rev of the last answer. If the desktop changed since, nothing is done and the new state is returned." },
+                    "expected_rev": { "type": "integer", "description": "Only to override: by default the state_rev of the last answer. If a window opened or the targeted elements changed since, nothing is done and the new state is returned." },
                     "wait_settle_ms": { "type": "integer", "description": "Extra time for slow applications before looking at the result." },
                     "return_dirty_crop": { "type": "boolean", "description": "Also return a picture of the area that was redrawn." }
                 }
@@ -307,7 +307,7 @@ async fn wait_for_window(session: &Session, before: &[String]) -> bool {
 }
 
 /// The answer to an action, with what it changed.
-async fn with_news(response: &ServerResponse, session: &Session) -> Value {
+async fn with_news(response: &ServerResponse, session: &Session, interval: Duration) -> (Value, News) {
     let mut answer = match serde_json::to_value(response) {
         Ok(Value::Object(answer)) => answer,
         _ => Default::default(),
@@ -316,8 +316,16 @@ async fn with_news(response: &ServerResponse, session: &Session) -> Value {
     for name in ["new_rev", "current_rev", "settled", "dirty_rect"] {
         answer.remove(name);
     }
-    session.add_news(&mut answer).await;
-    Value::Object(answer)
+    let news = session.add_news(&mut answer, interval).await;
+    (Value::Object(answer), news)
+}
+
+/// What the tree cannot show, so that the agent need not ask for it.
+async fn add_picture(result: &mut Value, client: &WayagentClient, window_id: String) {
+    let snapshot = ClientMessage::Snapshot { window_id, region: SnapshotRegion::Full, grid_overlay: false };
+    if let (Ok((_, Some(bytes))), Some(content)) = (client.call(snapshot).await, result["content"].as_array_mut()) {
+        content.push(image_content(&bytes));
+    }
 }
 
 fn text_result(is_error: bool, answer: &Value) -> Value {
@@ -417,19 +425,49 @@ async fn call_tool(name: &str, args: Value, session: &Session) -> Result<Value> 
                 .get("return_dirty_crop")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false);
-            let (resp, img_bytes) = client
-                .call(ClientMessage::ExecuteBatch {
-                    expected_rev,
-                    window_id,
-                    actions,
+            let positional = actions.iter().any(|a| matches!(a, Action::ClickPos { .. } | Action::Drag { .. }));
+            let current = session.last_rev().await == Some(expected_rev);
+            let (mut rev, mut left, mut executed) = (expected_rev, actions, 0);
+            let (mut resp, img_bytes) = loop {
+                let batch = ClientMessage::ExecuteBatch {
+                    expected_rev: rev,
+                    window_id: window_id.clone(),
+                    actions: left.clone(),
                     wait_settle_ms,
                     return_dirty_crop,
-                })
-                .await?;
+                };
+                let (mut resp, image) = client.call(batch).await?;
+                let ran = match &mut resp {
+                    ServerResponse::Error { error } => error.executed_actions.unwrap_or(0),
+                    ServerResponse::BatchResult { executed_actions, .. } => *executed_actions,
+                    _ => 0,
+                };
+                executed += ran;
+                let stale = matches!(&resp, ServerResponse::Error { error } if error.code == ErrorCode::ErrStaleState);
+                if stale && current && ran < left.len() {
+                    left.drain(..ran);
+                    // Every round either gets further or meets a new revision.
+                    if let Some(now) = session.unaffected(&window_id, &left, executed > 0).await {
+                        if now != rev {
+                            rev = now;
+                            continue;
+                        }
+                    }
+                }
+                break (resp, image);
+            };
+            match &mut resp {
+                ServerResponse::Error { error } => error.executed_actions = Some(executed),
+                ServerResponse::BatchResult { executed_actions, .. } => *executed_actions = executed,
+                _ => {}
+            }
             let is_error = matches!(resp, ServerResponse::Error { .. });
-            let mut result = text_result(is_error, &with_news(&resp, session).await);
-            if let (Some(bytes), Some(content)) = (img_bytes, result["content"].as_array_mut()) {
-                content.push(image_content(&bytes));
+            let (answer, news) = with_news(&resp, session, LOOK_INTERVAL).await;
+            let mut result = text_result(is_error, &answer);
+            if let (Some(bytes), Some(content)) = (&img_bytes, result["content"].as_array_mut()) {
+                content.push(image_content(bytes));
+            } else if let Some(window) = news.unlisted.or((positional && news.nothing_new && !is_error).then_some(window_id)) {
+                add_picture(&mut result, client, window).await;
             }
             Ok(result)
         }
@@ -480,7 +518,7 @@ async fn call_tool(name: &str, args: Value, session: &Session) -> Result<Value> 
                 })
                 .await?;
             let is_error = matches!(resp, ServerResponse::Error { .. });
-            Ok(text_result(is_error, &with_news(&resp, session).await))
+            Ok(text_result(is_error, &with_news(&resp, session, LOOK_INTERVAL).await.0))
         }
         "desktop_launch" => {
             let cmd: Vec<String> = serde_json::from_value(
@@ -504,11 +542,15 @@ async fn call_tool(name: &str, args: Value, session: &Session) -> Result<Value> 
                 return Ok(format_text_result(&resp));
             }
             let opened = wait_for_window(session, &before).await;
-            let mut answer = with_news(&resp, session).await;
+            let (mut answer, news) = with_news(&resp, session, LAUNCH_LOOK_INTERVAL).await;
             if !opened {
                 answer["note"] = json!("no window opened yet; use desktop_wait with window_opened, or check the command");
             }
-            Ok(text_result(false, &answer))
+            let mut result = text_result(false, &answer);
+            if let Some(window) = news.unlisted {
+                add_picture(&mut result, client, window).await;
+            }
+            Ok(result)
         }
         "desktop_portal_respond" => {
             let request_id = args
@@ -532,7 +574,7 @@ async fn call_tool(name: &str, args: Value, session: &Session) -> Result<Value> 
                 .call(ClientMessage::RespondPortal { request_id, result })
                 .await?;
             let is_error = matches!(resp, ServerResponse::Error { .. });
-            Ok(text_result(is_error, &with_news(&resp, session).await))
+            Ok(text_result(is_error, &with_news(&resp, session, LOOK_INTERVAL).await.0))
         }
         "desktop_request_human" => {
             let window_id = args

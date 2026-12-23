@@ -566,6 +566,15 @@ impl A11yBridge {
             name = one_line(&proxy.description().await.unwrap_or_default());
             name = name.chars().take(MAX_TOOLTIP_CHARS).collect();
         }
+        // WebKitGTK collects key presses in an invisible field, including those for passwords.
+        if role == Role::Text && name.is_empty() && showing && self.is_empty_area(id).await {
+            return None;
+        }
+        if name.trim().is_empty() && matches!(role, Role::Text | Role::Entry | Role::PasswordText) {
+            let attributes = proxy.get_attributes().await.unwrap_or_default();
+            name = one_line(attributes.get("placeholder-text").map_or("", String::as_str));
+            name = name.chars().take(MAX_TOOLTIP_CHARS).collect();
+        }
         let child_count = child_count.map(|n| n.max(0) as usize).ok();
 
         let states = [
@@ -724,6 +733,13 @@ impl A11yBridge {
         let rect = self.reported_extents(id).await?;
         let (dx, dy) = self.embedded_origins.read().await.get(&id.0).copied().unwrap_or_default();
         Some(Rect { x: rect.x + dx, y: rect.y + dy, ..rect })
+    }
+
+    async fn is_empty_area(&self, id: &ObjectId) -> bool {
+        let Some(proxy) = proxy!(self, ComponentProxy, id) else {
+            return false;
+        };
+        matches!(proxy.get_extents(CoordType::Window).await, Ok((_, _, 0, 0)))
     }
 
     async fn reported_extents(&self, id: &ObjectId) -> Option<Rect> {

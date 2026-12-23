@@ -95,7 +95,7 @@ TASKS["orders"]["expected_json"]["order"] = max(
 TASKS["expenses"]["setup"] = "mkdir -p /tmp/files; echo 'Train 48.50 EUR' > /tmp/files/train.txt; " + SITE
 
 TIPS = {
-    "wayagent": "Use refs from the element trees; use desktop_snapshot only for what they lack. Answer a portal_request with desktop_portal_respond.",
+    "wayagent": "Use refs from the element trees; use desktop_snapshot only for what they lack.",
     "regular": "Use screenshots and mouse or keyboard. Use Ctrl+L in file dialogs.",
 }
 

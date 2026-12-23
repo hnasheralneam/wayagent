@@ -41,7 +41,7 @@ w2 "Save changes?" (whole tree)
 [r1] frame "Save changes?"
   [r2] button "Save"
 ```
-Lines that are not mentioned are as you last saw them. `nothing visible in the trees` means the action ran but changed nothing that is listed: canvases need a snapshot, slow pages a `desktop_wait` for `tree_changed`.
+Lines that are not mentioned are as you last saw them. `nothing visible in the trees` means the action ran but changed nothing that is listed: after a click or drag by position a picture is attached, for a slow page use `desktop_wait` with `tree_changed`. New windows with nothing to operate in their tree, such as canvases, also come with a picture.
 
 wayagent remembers what it has shown only on a stdio connection. Over HTTP the trees come back whole and `expected_rev` is required.
 
@@ -138,7 +138,7 @@ wayagent ctl wait '{"condition":{"condition":"portal_request"}}'
 - The revision is rechecked before each accessibility action, but an application can still open a window in the instant between the check and the action.
 
 ### `ERR_STALE_STATE`
-- **What happened**: the desktop changed between the last state you were shown and your `desktop_act` (for example, a popup opened by itself). `wayagent` **aborted your batch before the next action**; `executed_actions` says how many had already run (0 if it was stale from the start).
+- **What happened**: the desktop changed between the last state you were shown and your `desktop_act` (for example, a popup opened by itself). Changes that leave your targets as they were and open no window or dialog do not stop a batch. `wayagent` **aborted your batch before the next action**; `executed_actions` says how many had already run (0 if it was stale from the start).
 - **What to do**: the answer already contains the new state in `changes`. If a dialog (`dialog_of`) appeared, deal with it first, then repeat the actions that did not run.
 
 ### Tabs & Multi-View UIs
