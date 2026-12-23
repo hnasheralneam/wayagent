@@ -262,7 +262,7 @@ def main():
             except (OSError, subprocess.SubprocessError, IndexError, RuntimeError) as exc:
                 row = dict(status="infrastructure", detail=f"{type(exc).__name__}: {exc}")
             if never_answered(row):
-                row.update(status="infrastructure", detail="the model endpoint never answered")
+                row.update(status="infrastructure", detail="no first answer: OpenCode did not start, or the model endpoint did not reply")
             row.update(meta, version=version, limit_s=limit, runner=args.mode)
             print(
                 f"  -> {row.get('status')} {meta['backend']} {meta['model']} {meta['task_id']} "

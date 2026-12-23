@@ -129,6 +129,18 @@ def standard_seconds(desktop_s: float, generated: int) -> float:
     return desktop_s + generated / REFERENCE_TOKENS_PER_S
 
 
+def wait_for_tools(mcp_cmd: list[str]) -> None:
+    """Have the desktop's tool server answer once. OpenCode waits only a few seconds for it
+    and then sends the task without any tools, which a first start from a cold disk exceeds."""
+    hello = {
+        "jsonrpc": "2.0", "id": 1, "method": "initialize",
+        "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "bench", "version": "1"}},
+    }
+    answer = subprocess.run(mcp_cmd, input=json.dumps(hello) + "\n", capture_output=True, text=True, timeout=60)
+    if '"result"' not in answer.stdout:
+        raise RuntimeError(f"the desktop's tools do not answer: {answer.stderr[-300:]}")
+
+
 def run_agent(cmd: list[str], cwd: str, limit_s: float) -> tuple[str, int | None, str | None]:
     """Run OpenCode until it ends or a finished step takes it past the limit.
 
@@ -386,6 +398,7 @@ def run_single(
 
         if task.get("setup"):
             exec_fn(task["setup"].replace("{out}", out_file)).check_returncode()
+        wait_for_tools(mcp_cmd)
 
         workdir = tempfile.mkdtemp(prefix=f"oc-{run_id}-")
         try:
