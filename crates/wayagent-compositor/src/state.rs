@@ -424,7 +424,9 @@ impl WayAgentState {
             refresh: 30_000,
         };
         let loc = Point::from(((idx as i32) * OUTPUT_STRIDE_X, 0));
-        output.change_current_state(Some(mode), Some(Transform::Normal), None, Some(loc));
+        // Applications see every screen at the origin, where their window is. Told of the
+        // real place, GTK3 moves its popup lists there and nobody sees them.
+        output.change_current_state(Some(mode), Some(Transform::Normal), None, Some((0, 0).into()));
         output.set_preferred(mode);
         let output_global = output.create_global::<Self>(&self.display_handle);
 

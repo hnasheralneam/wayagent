@@ -830,6 +830,7 @@ impl A11yBridge {
         }
 
         if let Some(bbox) = bbox {
+            self.leave_text_field(&resolved).await;
             let (dx, dy) = self.duplicated_offset(&resolved).await;
             let (cx, cy) = bbox.center();
             let (cx, cy) = (cx - dx, cy - dy);
@@ -879,6 +880,30 @@ impl A11yBridge {
         None
     }
 
+    /// A list of suggestions, still open below a text field, can cover the element or
+    /// take the click for itself. It closes when the focus moves on.
+    async fn leave_text_field(&self, resolved: &ResolvedRef) {
+        let id = (resolved.bus_name.clone(), resolved.object_path.clone());
+        let focus = async {
+            let role = proxy!(self, AccessibleProxy, &id)?.get_role().await.ok()?;
+            if matches!(role, Role::TableCell | Role::TreeItem | Role::Icon) || resolved.is_plain_button {
+                proxy!(self, ComponentProxy, &id)?.grab_focus().await.ok()?;
+            }
+            Some(())
+        };
+        let _ = tokio::time::timeout(NODE_TIMEOUT, focus).await;
+    }
+
+    /// Where to double click an element.
+    pub async fn double_click_point(&self, window_id: &str, ref_id: &str) -> Option<(i32, i32)> {
+        let key = (window_id.to_string(), ref_id.to_string());
+        let resolved = self.ref_table.read().await.get(&key).cloned()?;
+        if !self.is_pid_locked(resolved.pid).await {
+            self.leave_text_field(&resolved).await;
+        }
+        Some(self.ref_bbox(window_id, ref_id).await?.center())
+    }
+
     async fn is_gtk3(&self, resolved: &ResolvedRef) -> bool {
         let version = async {
             let id = (resolved.bus_name.clone(), "/org/a11y/atspi/accessible/root".to_string());
@@ -897,6 +922,7 @@ impl A11yBridge {
     /// use real input where possible.
     async fn gtk3_click(&self, resolved: &ResolvedRef, bbox: Option<Rect>) -> Option<ClickRefOutcome> {
         if let Some(bbox) = bbox.filter(|_| resolved.is_plain_button) {
+            self.leave_text_field(resolved).await;
             let (x, y) = bbox.center();
             return Some(ClickRefOutcome::FallbackClickPos(x, y));
         }
@@ -904,6 +930,7 @@ impl A11yBridge {
         // "activate" of a row or cell reports success but selects nothing.
         if let (Some(bbox), Some(proxy)) = (bbox, proxy!(self, AccessibleProxy, id)) {
             if matches!(proxy.get_role().await, Ok(Role::TableCell)) {
+                self.leave_text_field(resolved).await;
                 let (dx, dy) = self.duplicated_offset(resolved).await;
                 let (x, y) = bbox.center();
                 return Some(ClickRefOutcome::FallbackClickPos(x - dx, y - dy));

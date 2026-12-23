@@ -1231,6 +1231,9 @@ const MAX_KEYED_TEXT: usize = 256;
 /// Browsers pass the text on to another process before it appears.
 const PASTE_INSERT_DELAY: Duration = Duration::from_millis(200);
 
+/// Two clicks in the same instant are not always taken for a double click.
+const DOUBLE_CLICK_GAP: Duration = Duration::from_millis(80);
+
 /// GTK's file dialogs look up a typed path first and ignore a click on Save until then.
 const TEXT_TO_CLICK_DELAY: Duration = Duration::from_millis(250);
 
@@ -1358,7 +1361,10 @@ impl Batch<'_> {
                     text,
                     replace,
                     submit,
-                } => self.type_into_focus(text, replace, submit).await?,
+                } => {
+                    self.type_into_focus(text, replace, submit).await?;
+                    self.text_entered = true;
+                }
                 key @ Action::PressKey { .. } => {
                     self.let_click_land().await?;
                     self.pending.push((key, true));
@@ -1367,18 +1373,22 @@ impl Batch<'_> {
                     if let Some(ref_id) = ref_id {
                         self.let_layout_land(&ref_id).await?;
                         let a11y = self.ready_for_semantic_action().await?;
-                        let bbox = a11y.ref_bbox(self.window_id, &ref_id).await.ok_or_else(|| {
+                        (x, y) = a11y.double_click_point(self.window_id, &ref_id).await.ok_or_else(|| {
                             WireError::new(
                                 ErrorCode::ErrRefNotFound,
                                 format!("{ref_id} not found, or it has no position on screen"),
                             )
                         })?;
-                        (x, y) = bbox.center();
                     }
                     self.flush().await?;
                     let click = Action::ClickPos { x, y, button: wayagent_proto::MouseButton::Left };
                     self.pending.push((click.clone(), false));
+                    self.flush().await?;
+                    tokio::time::sleep(DOUBLE_CLICK_GAP).await;
                     self.pending.push((click, true));
+                    self.flush().await?;
+                    // It usually opens something that the next action is meant for.
+                    tokio::time::sleep(CLICK_TO_KEY_DELAY).await;
                 }
                 Action::DragRef { from_ref, to_ref, button } => {
                     self.let_layout_land(&from_ref).await?;

@@ -97,7 +97,7 @@ impl Session {
             None => Vec::new(),
         };
         let lines: Vec<String> = lines.iter().flat_map(|l| elements(l)).collect();
-        let lines: Vec<String> = lines.into_iter().filter(|l| !matches!(role(l), "application" | "frame" | "window")).collect();
+        let lines: Vec<String> = lines.into_iter().filter(|l| !is_window(role(l))).collect();
         let quoted = format!("\"{}\"", name.replace('"', "\\\""));
         let mut found: Vec<&String> = lines.iter().filter(|l| name_of(l) == quoted).collect();
         if found.is_empty() {
@@ -348,6 +348,11 @@ fn role(line: &str) -> &str {
     line.trim_start().split(' ').nth(1).unwrap_or("")
 }
 
+/// Windows often carry the name of the button that the agent means.
+fn is_window(role: &str) -> bool {
+    matches!(role, "application" | "frame" | "window" | "dialog" | "alert" | "file_chooser" | "root_pane")
+}
+
 /// The elements a line describes: itself, and for a menu the entries it lists.
 fn elements(line: &str) -> Vec<String> {
     let Some((menu, items)) = menu_items(line) else {
@@ -443,7 +448,7 @@ mod tests {
     #[tokio::test]
     async fn elements_are_found_by_name() {
         let session = Session::remembering(WayagentClient::new("/nonexistent"));
-        let tree = "[r0] frame \"save\"\n[r1] label \"Save\"\n[r2] button \"Save\"\n[r3] button \"Open\"\n[r4] button \"Open\"\n\
+        let tree = "[r0] frame \"save\"\n[r20] file_chooser \"Save\"\n[r1] label \"Save\"\n[r2] button \"Save\"\n[r3] button \"Open\"\n[r4] button \"Open\"\n\
                     [r5] menu \"File\" items: [r6] \"Save As...\" [r8] \"Recent\" submenu\n\
                     [r9] table_cell \"a.txt\"\n  [r10] table_cell \"a.txt\"\n\
                     [r11] text \"Name\" focused editable value=\"x\"\n[r12] table_column_header \"Name\"";
