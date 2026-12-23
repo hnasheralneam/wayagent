@@ -27,6 +27,15 @@ def collect(log):
         yield {k: data.get(k) for k in FIELDS}
 
 
+def planned(routes, rows):
+    """Every attempt of the schedule, with as many repetitions as each model was given."""
+    jobs = []
+    for model, mode in routes.items():
+        reps = max((r["rep"] for r in rows if r["model"] == model), default=0)
+        jobs += [meta for _, meta in matrix({model: mode}, reps=reps)]
+    return jobs
+
+
 def passes(rows):
     return sum(r["status"] == "pass" for r in rows)
 
@@ -59,10 +68,11 @@ def markdown(rows, summary):
             f"and {sum(not a and not b for a, b in pairs)} on neither.",
         ]
         for title, field in [("Category", "category"), ("Task", "task_id")]:
-            lines += ["", f"| {title} | wayagent | regular |", "|---|---:|---:|"]
+            lines += ["", f"| {title} | wayagent | Median s | regular | Median s |", "|---|---:|---:|---:|---:|"]
             for name in dict.fromkeys(r[field] for r in sorted(paired, key=lambda r: int(r["task_id"][1:].split("_")[0]))):
                 w, x = ([r for r in paired if r[field] == name and r["backend"] == b] for b in ("wayagent", "regular"))
-                lines.append(f"| {name} | {share(w)} | {share(x)} |")
+                times = [median(r["standard_s"] for r in side) for side in (w, x)]
+                lines.append(f"| {name} | {share(w)} | {times[0]:.1f} | {share(x)} | {times[1]:.1f} |")
     return "\n".join(lines) + "\n"
 
 
@@ -74,8 +84,7 @@ def main():
         raise SystemExit("The logs come from different builds")
     routes = json.loads((ROOT / "routes.json").read_text())
     rows = list(collect(log))
-    planned = len(list(matrix(routes)))
-    summary = f"{len(rows)} of {planned} scheduled attempts scored · {len(log) - len(rows)} infrastructure errors excluded and retried"
+    summary = f"{len(rows)} of {len(planned(routes, log))} scheduled attempts scored · {len(log) - len(rows)} infrastructure errors excluded and retried"
     data = dict(summary=summary, rows=rows, routes=routes, tasks={t["id"]: t["category"] for t in tasks()})
     (SITE / "results.json").write_text(json.dumps(data, ensure_ascii=False) + "\n")
     with (SITE / "results.csv").open("w", newline="") as f:

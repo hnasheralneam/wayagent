@@ -87,9 +87,9 @@ function show({summary,rows,routes,tasks}) {
       const median=(times[Math.floor((n-1)/2)]+times[Math.floor(n/2)])/2;
       scores.push([group,p+'/'+n,pct(p/n),interval(p/n,n),median.toFixed(2),times[Math.ceil(.95*n)-1],rs.filter(r=>r.status==='timeout').length,rs.filter(r=>r.status==='fail').length,tokens??'—',tokens?(1e5*p/tokens).toFixed(1):'—']);
       tools.push([group,...['tool_calls','screenshots','semantic','coordinates','stale','tool_errors'].map(k=>total(k)??'—')]);
-      const repeated=ids.map(id=>rs.filter(r=>r.task_id===id)).filter(a=>a.length===3);
+      const repeated=ids.map(id=>rs.filter(r=>r.task_id===id)).filter(a=>a.length>2);
       if(repeated.length){
-        const perfect=repeated.filter(a=>passes(a)===3).length;
+        const perfect=repeated.filter(a=>passes(a)===a.length).length;
         const zero=repeated.filter(a=>passes(a)===0).length;
         reliability.push([group,repeated.length,perfect,repeated.length-perfect-zero,zero]);
       }
@@ -98,7 +98,7 @@ function show({summary,rows,routes,tasks}) {
     scores.sort((a,b)=>parseFloat(b[2])-parseFloat(a[2]));
     table(out,'Model leaderboard · select a heading to sort',['Model · desktop','Passes','Rate','95% interval','Median standard s','P95 standard s','Over the limit','Other failures','Generated tokens','Passes / 100k generated'],scores,true);
     table(out,'Interaction totals',['Model · desktop','Tool calls','Screenshots','Semantic','Coordinates','Stale states','Tool errors'],tools);
-    if(reliability.length) table(out,'Repeatability · tasks with three scored trials',['Model · desktop','Tasks','Always passed','Mixed','Never passed'],reliability);
+    if(reliability.length) table(out,'Repeatability · tasks with at least three scored trials',['Model · desktop','Tasks','Always passed','Mixed','Never passed'],reliability);
     table(heat,'Task success by desktop',['Model · desktop',...ids.map(id=>id.split('_')[0].toUpperCase())],matrix);
   }
   render();

@@ -8,8 +8,8 @@ from unittest.mock import patch
 
 from campaign import RESULTS, ROOT, key, matrix, tasks
 from PIL import Image
-from report import FIELDS, SITE, collect, markdown
-from run_ab_bench import grade_task, parse_opencode_json, run_agent
+from report import FIELDS, SITE, collect, markdown, planned
+from run_ab_bench import grade_task, parse_opencode_json, run_agent, step_cost, with_real_start
 
 
 class Lab(unittest.TestCase):
@@ -100,6 +100,31 @@ class Lab(unittest.TestCase):
                 [2.0, 700, 9.0, 5.0],
             )
 
+    def test_tool_time_excludes_writing_the_call(self):
+        import sqlite3
+        import tempfile
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as d:
+            db = Path(d) / "opencode.db"
+            con = sqlite3.connect(db)
+            con.execute("create table session_part (session_id, data)")
+            con.execute(
+                "insert into session_part values ('s', ?)",
+                (json.dumps(dict(id="c1", time=dict(created=1000, ran=9000, completed=10000))),),
+            )
+            con.commit()
+            con.close()
+
+            def event(call, status):
+                state = dict(status=status, time=dict(start=1000, end=10000))
+                return dict(type="tool_use", sessionID="s", part=dict(id=call, state=state))
+
+            self.assertEqual(step_cost(with_real_start(event("c1", "completed"), db)), (1.0, 0))
+            self.assertEqual(step_cost(with_real_start(event("refused", "error"), db)), (0.0, 0))
+            with self.assertRaises(RuntimeError):
+                with_real_start(event("unknown", "completed"), db)
+
     def test_agent_is_stopped_at_the_limit(self):
         import sys
 
@@ -128,7 +153,7 @@ class Lab(unittest.TestCase):
                 ],
             )
         self.assertTrue(all(set(r) == set(FIELDS) for r in rows))
-        self.assertEqual(set(map(key, rows)), {key(m) for t, m in matrix(data["routes"])})
+        self.assertEqual(set(map(key, rows)), {key(m) for m in planned(data["routes"], rows)})
 
     def test_infrastructure_and_duplicates(self):
         r = dict(

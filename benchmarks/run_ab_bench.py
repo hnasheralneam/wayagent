@@ -4,11 +4,13 @@
 Tracks exact input/output/reasoning/cache tokens, LLM step count, tool calls, latency, and pass rate.
 """
 import argparse
+import contextlib
 import uuid
 import json
 import os
 import re
 import shutil
+import sqlite3
 import subprocess
 import tempfile
 import threading
@@ -92,6 +94,37 @@ def step_cost(ev: dict) -> tuple[float, int]:
     return 0.0, 0
 
 
+def opencode_db() -> Path:
+    data = os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share"
+    return Path(data) / "opencode/opencode.db"
+
+
+def with_real_start(ev: dict, db: Path) -> dict:
+    """Let a tool event start when the tool did.
+
+    The event says when the model began to write the call. That is already counted as
+    generated tokens, and takes long on a slow endpoint. Only OpenCode's database has both.
+    """
+    part = ev.get("part") or {}
+    span = (part.get("state") or {}).get("time") or {}
+    if ev.get("type") != "tool_use" or not span.get("start") or not part.get("id"):
+        return ev
+    query = """select json_extract(data, '$.time.ran') from session_part
+        where session_id = ? and json_extract(data, '$.id') = ?"""
+    for _ in range(20):
+        with contextlib.closing(sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=10)) as con:
+            row = con.execute(query, (ev.get("sessionID"), part["id"])).fetchone()
+        if row and row[0]:
+            span["start"] = row[0]
+            return ev
+        time.sleep(0.05)
+    # A call that was refused before it ran took no time.
+    if part["state"].get("status") == "error":
+        span["start"] = span.get("end")
+        return ev
+    raise RuntimeError("OpenCode did not record when the tool started")
+
+
 def standard_seconds(desktop_s: float, generated: int) -> float:
     return desktop_s + generated / REFERENCE_TOKENS_PER_S
 
@@ -110,6 +143,7 @@ def run_agent(cmd: list[str], cwd: str, limit_s: float) -> tuple[str, int | None
         stopped.append("wall")
         proc.kill()
 
+    db = opencode_db()
     timer = threading.Timer(limit_s * WALL_FACTOR, wall)
     timer.start()
     # An endpoint can lose a request; the run then waits for ever.
@@ -118,13 +152,13 @@ def run_agent(cmd: list[str], cwd: str, limit_s: float) -> tuple[str, int | None
     lines, desktop, generated = [], 0.0, 0
     try:
         for line in proc.stdout:
-            lines.append(line)
             try:
                 ev = json.loads(line)
             except ValueError:
                 continue
             if not isinstance(ev, dict):
                 continue
+            lines.append(json.dumps(with_real_start(ev, db)) + "\n")
             d, g = step_cost(ev)
             desktop, generated = desktop + d, generated + g
             if ev.get("type") == "step_finish":
