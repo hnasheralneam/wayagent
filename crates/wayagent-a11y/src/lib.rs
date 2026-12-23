@@ -1175,6 +1175,29 @@ impl A11yBridge {
         let _ = tokio::time::timeout(TYPING_LAND_LIMIT, typed).await;
     }
 
+    /// Put the caret at the end of a paragraph of a document, after emptying it if `clear`.
+    /// `false`: the element is something else.
+    pub async fn write_at_paragraph(&self, window_id: &str, ref_id: &str, clear: bool) -> bool {
+        let key = (window_id.to_string(), ref_id.to_string());
+        let Some(node) = self.ref_table.read().await.get(&key).cloned() else {
+            return false;
+        };
+        if !node.is_prose || self.is_pid_locked(node.pid).await || self.is_embedded(&node.bus_name).await {
+            return false;
+        }
+        let id = (node.bus_name, node.object_path);
+        let write = async {
+            if clear {
+                proxy!(self, EditableTextProxy, &id)?.set_text_contents("").await.ok()?;
+            }
+            proxy!(self, ComponentProxy, &id)?.grab_focus().await.ok()?;
+            let text = proxy!(self, TextProxy, &id)?;
+            let end = text.character_count().await.ok()?;
+            text.set_caret_offset(end).await.ok()
+        };
+        write.await == Some(true)
+    }
+
     /// Whether the keyboard writes into a paragraph of a document.
     pub async fn writes_prose(&self, window_id: &str) -> bool {
         let table = self.ref_table.read().await;

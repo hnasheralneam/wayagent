@@ -1446,6 +1446,11 @@ impl Batch<'_> {
         submit: bool,
     ) -> Result<(), WireError> {
         let a11y = self.ready_for_semantic_action().await?;
+        // Set as contents, line breaks would stay inside the one paragraph.
+        if text.contains('\n') && a11y.write_at_paragraph(self.window_id, ref_id, replace).await {
+            self.keys_from = Some(tokio::time::Instant::now() + CLICK_TO_KEY_DELAY);
+            return self.type_into_focus(text, false, submit).await;
+        }
         let typed = a11y
             .type_text_ref(self.window_id, ref_id, &text, replace)
             .await
