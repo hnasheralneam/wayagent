@@ -103,6 +103,8 @@ The short form `{ "op": "press_key", "keysym": "ctrl+s" }` works too. Modifiers:
 ```
 `dx`/`dy` are roughly pixels: `600` is most of a screen, `120` one notch of a mouse wheel.
 
+Answers come when the application has reacted, so a `wait_ms` is rarely needed. At the end of a batch it means "up to": the answer comes as soon as something changed and settled.
+
 *(Note: `wait_ms` is capped at `10000` ms. For longer waits, use `desktop_wait`.)*
 
 ---

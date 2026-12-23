@@ -10,7 +10,7 @@ use atspi::proxy::component::ComponentProxy;
 use atspi::proxy::editable_text::EditableTextProxy;
 use atspi::proxy::table::TableProxy;
 use atspi::proxy::text::TextProxy;
-use atspi::{CoordType, Interface, Role, State};
+use atspi::{CoordType, Interface, RelationType, Role, State};
 use futures_util::StreamExt;
 use tokio::sync::{Mutex, RwLock};
 use tracing::{debug, info, warn};
@@ -148,6 +148,8 @@ pub struct ResolvedRef {
     pub is_text: bool,
     /// A visible button whose position can be relied on.
     pub is_plain_button: bool,
+    /// A paragraph of a document that is being edited.
+    pub is_prose: bool,
     /// Size of the window.
     pub canvas: (i32, i32),
 }
@@ -561,6 +563,11 @@ impl A11yBridge {
         let interfaces = interfaces.unwrap_or_default();
         let showing = state_set.contains(State::Showing);
         let mut name = one_line(&name.unwrap_or_default());
+        let is_field = matches!(role, Role::Text | Role::Entry | Role::PasswordText);
+        let takes_label = is_control(role) || is_field || role == Role::MenuItem;
+        if name.trim().is_empty() && takes_label && showing {
+            name = self.label_of(&proxy).await.unwrap_or_default();
+        }
         // Icon-only controls usually carry their label in the tooltip.
         if name.trim().is_empty() && is_control(role) {
             name = one_line(&proxy.description().await.unwrap_or_default());
@@ -570,7 +577,7 @@ impl A11yBridge {
         if role == Role::Text && name.is_empty() && showing && self.is_empty_area(id).await {
             return None;
         }
-        if name.trim().is_empty() && matches!(role, Role::Text | Role::Entry | Role::PasswordText) {
+        if name.trim().is_empty() && is_field {
             let attributes = proxy.get_attributes().await.unwrap_or_default();
             name = one_line(attributes.get("placeholder-text").map_or("", String::as_str));
             name = name.chars().take(MAX_TOOLTIP_CHARS).collect();
@@ -733,6 +740,24 @@ impl A11yBridge {
         let rect = self.reported_extents(id).await?;
         let (dx, dy) = self.embedded_origins.read().await.get(&id.0).copied().unwrap_or_default();
         Some(Rect { x: rect.x + dx, y: rect.y + dy, ..rect })
+    }
+
+    /// The text of the element that labels this one. GTK4 names the items of its context
+    /// menus only this way, by labels that are not in the tree.
+    async fn label_of(&self, element: &AccessibleProxy<'_>) -> Option<String> {
+        let relations = element.get_relation_set().await.ok()?;
+        let (_, labels) = relations.into_iter().find(|(kind, _)| *kind == RelationType::LabelledBy)?;
+        let mut words = Vec::new();
+        for label in labels.iter().take(3) {
+            let id = (label.name_as_str()?.to_string(), label.path_as_str().to_string());
+            let name = proxy!(self, AccessibleProxy, &id)?.name().await.unwrap_or_default();
+            if !name.trim().is_empty() {
+                words.push(name);
+            } else if let Some(text) = proxy!(self, TextProxy, &id) {
+                words.push(text.get_text(0, MAX_TOOLTIP_CHARS as i32).await.unwrap_or_default());
+            }
+        }
+        Some(one_line(words.join(" ").trim()))
     }
 
     async fn is_empty_area(&self, id: &ObjectId) -> bool {
@@ -1150,6 +1175,20 @@ impl A11yBridge {
         let _ = tokio::time::timeout(TYPING_LAND_LIMIT, typed).await;
     }
 
+    /// Whether the keyboard writes into a paragraph of a document.
+    pub async fn writes_prose(&self, window_id: &str) -> bool {
+        let table = self.ref_table.read().await;
+        let prose = table.iter().filter(|((window, _), node)| window == window_id && node.is_prose);
+        let ids: Vec<ObjectId> =
+            prose.take(MAX_CHILDREN).map(|(_, n)| (n.bus_name.clone(), n.object_path.clone())).collect();
+        drop(table);
+        let focused = futures_util::stream::iter(ids).map(|id| async move {
+            let states = proxy!(self, AccessibleProxy, &id)?.get_state().await.ok()?;
+            Some(states.contains(State::Focused))
+        });
+        focused.buffer_unordered(16).any(|focused| async move { focused == Some(true) }).await
+    }
+
     /// Where an element is now, without scrolling to it.
     pub async fn position(&self, window_id: &str, ref_id: &str) -> Option<Rect> {
         let key = (window_id.to_string(), ref_id.to_string());
@@ -1351,6 +1390,7 @@ fn build_tree(
                     bbox: node.bbox,
                     actions: node.actions.clone(),
                     is_text: node.value_len.is_some(),
+                    is_prose: node.role == Role::Paragraph && node.value_len.is_some(),
                     is_plain_button: node.showing
                         && !node.scrolls
                         && matches!(node.role, Role::Button | Role::ToggleButton),
@@ -1562,6 +1602,15 @@ fn is_plain_entry(n: &A11yNode) -> bool {
     n.children.is_empty() && matches!(n.role.as_str(), "menu_item" | "check_menu_item" | "radio_menu_item" | "menu")
 }
 
+/// Browsers and toolkits give the text of a heading, cell or button a node of its own.
+fn repeats(parent: &A11yNode, child: &A11yNode) -> bool {
+    matches!(child.role.as_str(), "static" | "label")
+        && child.children.is_empty()
+        && child.name == parent.name
+        && child.value.is_none()
+        && child.states.iter().all(|state| state == "enabled")
+}
+
 /// One line per element. The entries of a menu bar's menus share the line of their menu:
 /// office applications have hundreds, one line each would be most of the tree.
 fn format_nodes(nodes: &[A11yNode], indent: usize, in_menu_bar: bool, out: &mut String) {
@@ -1608,7 +1657,7 @@ fn format_nodes(nodes: &[A11yNode], indent: usize, in_menu_bar: bool, out: &mut 
             }
         }
         out.push('\n');
-        for child in below {
+        for child in below.into_iter().filter(|child| !repeats(n, child)) {
             format_nodes(std::slice::from_ref(child), indent + 1, in_menu_bar, out);
         }
     }
@@ -1643,6 +1692,7 @@ mod tests {
             actions: vec![],
             is_text: false,
             is_plain_button: false,
+            is_prose: false,
             canvas: (1280, 720),
         }
     }
@@ -1666,6 +1716,10 @@ mod tests {
             node("r4", "menu", "Recent", vec![]),
             node("r5", "menu", "Export", vec![node("r6", "menu_item", "PDF", vec![])]),
         ]);
+        let title = node("r10", "heading", "Orders", vec![node("r11", "static", "Orders", vec![])]);
+        let mut out = String::new();
+        format_nodes(&[title], 0, false, &mut out);
+        assert_eq!(out, "[r10] heading \"Orders\"\n");
         let choice = node("r7", "menu", "Colour", vec![node("r8", "menu_item", "Red", vec![])]);
         let mut out = String::new();
         format_nodes(&[node("r9", "menu_bar", "", vec![file]), choice], 0, false, &mut out);

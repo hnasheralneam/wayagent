@@ -12,13 +12,30 @@ use crate::client::WayagentClient;
 
 /// Time for the application to answer an action before the first look.
 const ANSWER_DELAY: Duration = Duration::from_millis(120);
-pub const LOOK_INTERVAL: Duration = Duration::from_millis(100);
-/// A browser shows an empty window before the page.
-pub const LAUNCH_LOOK_INTERVAL: Duration = Duration::from_millis(400);
 /// With more, only their number is worth telling.
 const MAX_GONE_LISTED: usize = 12;
 /// Looks at the desktop until two agree; a page that keeps moving is shown as it is.
 const MAX_LOOKS: usize = 5;
+
+/// How long to watch the desktop before answering.
+#[derive(Debug, Clone, Copy)]
+pub struct Pace {
+    /// It has to stay the same for this long.
+    interval: Duration,
+    /// Wait this long for a first change.
+    patience: Duration,
+}
+
+impl Pace {
+    pub const QUICK: Self = Self { interval: Duration::from_millis(100), patience: Duration::ZERO };
+    /// A browser shows an empty window before the page.
+    pub const LAUNCH: Self = Self { interval: Duration::from_millis(400), patience: Duration::ZERO };
+
+    /// For an agent that expects something slow.
+    pub fn patient(patience: Duration) -> Self {
+        Self { interval: Duration::from_millis(250), patience }
+    }
+}
 
 #[derive(Debug, Default)]
 struct Shown {
@@ -78,12 +95,17 @@ impl Session {
             None => Vec::new(),
         };
         let lines: Vec<String> = lines.iter().flat_map(|l| elements(l)).collect();
-        let quoted = format!("\"{}\"", name.replace('"', "\\\"")).to_lowercase();
-        let mut found: Vec<&String> = lines.iter().filter(|l| l.to_lowercase().contains(&format!(" {quoted}"))).collect();
+        let lines: Vec<String> = lines.into_iter().filter(|l| !matches!(role(l), "application" | "frame" | "window")).collect();
+        let quoted = format!("\"{}\"", name.replace('"', "\\\""));
+        let mut found: Vec<&String> = lines.iter().filter(|l| name_of(l) == quoted).collect();
+        if found.is_empty() {
+            let quoted = quoted.to_lowercase();
+            found = lines.iter().filter(|l| name_of(l).to_lowercase() == quoted).collect();
+        }
         if found.is_empty() && name.chars().count() > 2 {
             // Browsers often join a control's name with its label or state.
-            let part = name.replace('"', "\\\"").to_lowercase();
-            found = lines.iter().filter(|l| l.split_once('"').is_some_and(|(_, l)| l.to_lowercase().contains(&part))).collect();
+            let part = quoted.trim_matches('"').to_lowercase();
+            found = lines.iter().filter(|l| name_of(l).to_lowercase().contains(&part)).collect();
         }
         // A label usually repeats the name of the control it belongs to.
         let control = |l: &&String| {
@@ -119,12 +141,19 @@ impl Session {
     }
 
     /// The state of the desktop once it stops changing.
-    async fn look(&self, interval: Duration) -> Option<(u64, Vec<WindowInfo>, Vec<A11yTree>)> {
+    async fn look(&self, pace: Pace) -> Option<(u64, Vec<WindowInfo>, Vec<A11yTree>)> {
         tokio::time::sleep(ANSWER_DELAY).await;
+        if self.shown.is_none() {
+            // Nothing to compare with, so no way to tell when the change has come.
+            tokio::time::sleep(pace.patience).await;
+        }
+        let deadline = tokio::time::Instant::now() + pace.patience;
+        let known = self.last_rev().await;
         let mut latest = None;
-        for look in 0..MAX_LOOKS {
-            if look > 0 {
-                tokio::time::sleep(interval).await;
+        let mut looks = 0;
+        while looks < MAX_LOOKS {
+            if latest.is_some() {
+                tokio::time::sleep(pace.interval).await;
             }
             let all = ClientMessage::GetState { window_id: None, include_bboxes: false };
             let Ok((ServerResponse::State { state_rev, windows, trees }, _)) = self.client.call(all).await else {
@@ -132,9 +161,13 @@ impl Session {
             };
             let same = matches!(&latest, Some((rev, _, _)) if *rev == state_rev);
             latest = Some((state_rev, windows, trees));
+            if known == Some(state_rev) && tokio::time::Instant::now() < deadline {
+                continue;
+            }
             if same {
                 break;
             }
+            looks += 1;
         }
         latest
     }
@@ -147,7 +180,7 @@ impl Session {
         if !started && actions.first().is_none_or(|first| targets(first).is_empty()) {
             return None;
         }
-        let (rev, windows, trees) = self.look(LOOK_INTERVAL).await?;
+        let (rev, windows, trees) = self.look(Pace::QUICK).await?;
         let shown = self.shown.as_ref()?.lock().await;
         if windows.iter().any(|w| shown.windows.iter().all(|old| old.window_id != w.window_id)) {
             return None;
@@ -158,8 +191,8 @@ impl Session {
     }
 
     /// Add to `answer` what is on the desktop now, as far as the agent has not seen it.
-    pub async fn add_news(&self, answer: &mut Map<String, Value>, interval: Duration) -> News {
-        let Some((rev, windows, trees)) = self.look(interval).await else {
+    pub async fn add_news(&self, answer: &mut Map<String, Value>, pace: Pace) -> News {
+        let Some((rev, windows, trees)) = self.look(pace).await else {
             return News::default();
         };
         let nothing = Shown::default();
@@ -395,11 +428,12 @@ mod tests {
     #[tokio::test]
     async fn elements_are_found_by_name() {
         let session = Session::remembering(WayagentClient::new("/nonexistent"));
-        let tree = "[r1] label \"Save\"\n[r2] button \"Save\"\n[r3] button \"Open\"\n[r4] button \"Open\"\n\
+        let tree = "[r0] frame \"save\"\n[r1] label \"Save\"\n[r2] button \"Save\"\n[r3] button \"Open\"\n[r4] button \"Open\"\n\
                     [r5] menu \"File\" items: [r6] \"Save As...\" [r8] \"Recent\" submenu\n\
                     [r9] table_cell \"a.txt\"\n  [r10] table_cell \"a.txt\"";
         session.shown.as_ref().unwrap().lock().await.trees.insert("w1".into(), lines(tree));
         assert_eq!(session.ref_named("w1", "save").await.unwrap(), "r2");
+        assert_eq!(session.ref_named("w1", "Open Rec").await.unwrap_err().to_string().contains("no element"), true);
         assert_eq!(session.ref_named("w1", "Save As...").await.unwrap(), "r6");
         assert_eq!(session.ref_named("w1", "a.txt").await.unwrap(), "r9");
         assert_eq!(session.ref_named("w1", "Recent").await.unwrap(), "r8");

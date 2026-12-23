@@ -17,11 +17,11 @@ use subtle::ConstantTimeEq;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tracing::info;
 use wayagent_proto::{
-    Action, ClientMessage, ErrorCode, PortalReply, ServerResponse, SnapshotMode, SnapshotRegion, WaitCondition,
+    Action, ClientMessage, ErrorCode, PortalReply, ServerResponse, SnapshotMode, SnapshotRegion, WaitCondition, MAX_WAIT_MS,
 };
 
 use crate::client::WayagentClient;
-use crate::session::{News, Session, LAUNCH_LOOK_INTERVAL, LOOK_INTERVAL};
+use crate::session::{News, Pace, Session};
 
 /// Browsers and office suites need several seconds on a slow machine.
 const LAUNCH_LIMIT: Duration = Duration::from_secs(15);
@@ -86,7 +86,7 @@ pub fn tool_definitions() -> Value {
         },
         {
             "name": "desktop_act",
-            "description": "Do one or more things in a window, in order, and return what changed: new or changed lines of the element trees, opened or closed windows, and a waiting file dialog as portal_request. The answer shows the current contents, so there is no need to check with desktop_state or desktop_snapshot; if the tree shows nothing, a picture is attached. Put everything you can already foresee in one call. Example: {\"actions\": [{\"op\": \"type_text\", \"ref_id\": \"r4\", \"text\": \"Ada\", \"replace\": true}, {\"op\": \"click_ref\", \"ref_id\": \"r7\"}]}\nOps: click_ref (ref_id) | type_text (text; ref_id, replace, submit = press Return after) | press_key (keysym) | drag_ref (from_ref, to_ref) | click_pos (x, y or cell) | drag (x1, y1, x2, y2) | scroll (x, y, dx, dy) | wait_ms (ms)",
+            "description": "Do one or more things in a window, in order, and return what changed: new or changed lines of the element trees, opened or closed windows, and a waiting file dialog as portal_request. The answer comes when the application has reacted and shows the current contents, so do not add waits, and there is no need to check with desktop_state or desktop_snapshot; if the tree shows nothing, a picture is attached. Put everything you can already foresee in one call. Example: {\"actions\": [{\"op\": \"type_text\", \"ref_id\": \"r4\", \"text\": \"Ada\", \"replace\": true}, {\"op\": \"click_ref\", \"ref_id\": \"r7\"}]}\nOps: click_ref (ref_id) | type_text (text; ref_id, replace, submit = press Return after) | press_key (keysym) | drag_ref (from_ref, to_ref) | click_pos (x, y or cell) | drag (x1, y1, x2, y2) | scroll (x, y, dx, dy)",
             "inputSchema": {
                 "type": "object",
                 "required": ["actions"],
@@ -98,7 +98,7 @@ pub fn tool_definitions() -> Value {
                             "type": "object",
                             "required": ["op"],
                             "properties": {
-                                "op": { "type": "string", "enum": ["click_ref", "type_text", "press_key", "drag_ref", "click_pos", "drag", "scroll", "wait_ms"] },
+                                "op": { "type": "string", "enum": ["click_ref", "type_text", "press_key", "drag_ref", "click_pos", "drag", "scroll"] },
                                 "ref_id": { "type": "string", "description": "Element from the tree, e.g. \"r5\", or its exact name if that is unique. type_text without it goes to whatever has the focus." },
                                 "text": { "type": "string", "description": "Without ref_id, tabs press Tab and line breaks Return: \"15\\t27\\n8\\t9\\n\" fills two spreadsheet rows from the selected cell." },
                                 "replace": { "type": "boolean", "description": "Replace the field's contents instead of appending." },
@@ -115,13 +115,11 @@ pub fn tool_definitions() -> Value {
                                 "x2": { "type": "integer" },
                                 "y2": { "type": "integer" },
                                 "dx": { "type": "number" },
-                                "dy": { "type": "number", "description": "Roughly pixels, positive is down; 600 is most of a screen." },
-                                "ms": { "type": "integer", "maximum": 10000 }
+                                "dy": { "type": "number", "description": "Roughly pixels, positive is down; 600 is most of a screen." }
                             }
                         }
                     },
                     "expected_rev": { "type": "integer", "description": "Only to override: by default the state_rev of the last answer. If a window opened or the targeted elements changed since, nothing is done and the new state is returned." },
-                    "wait_settle_ms": { "type": "integer", "description": "Extra time for slow applications before looking at the result." },
                     "return_dirty_crop": { "type": "boolean", "description": "Also return a picture of the area that was redrawn." }
                 }
             }
@@ -307,7 +305,7 @@ async fn wait_for_window(session: &Session, before: &[String]) -> bool {
 }
 
 /// The answer to an action, with what it changed.
-async fn with_news(response: &ServerResponse, session: &Session, interval: Duration) -> (Value, News) {
+async fn with_news(response: &ServerResponse, session: &Session, pace: Pace) -> (Value, News) {
     let mut answer = match serde_json::to_value(response) {
         Ok(Value::Object(answer)) => answer,
         _ => Default::default(),
@@ -316,7 +314,7 @@ async fn with_news(response: &ServerResponse, session: &Session, interval: Durat
     for name in ["new_rev", "current_rev", "settled", "dirty_rect"] {
         answer.remove(name);
     }
-    let news = session.add_news(&mut answer, interval).await;
+    let news = session.add_news(&mut answer, pace).await;
     (Value::Object(answer), news)
 }
 
@@ -425,6 +423,14 @@ async fn call_tool(name: &str, args: Value, session: &Session) -> Result<Value> 
                 .get("return_dirty_crop")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false);
+            // A wait at the end is for the result, which may be there sooner.
+            let mut pace = Pace::QUICK;
+            let mut waits = 0;
+            while let (Some(Action::WaitMs { ms }), true) = (actions.last(), actions.len() > 1) {
+                pace = Pace::patient(Duration::from_millis((*ms).min(MAX_WAIT_MS)));
+                actions.pop();
+                waits += 1;
+            }
             let positional = actions.iter().any(|a| matches!(a, Action::ClickPos { .. } | Action::Drag { .. }));
             let current = session.last_rev().await == Some(expected_rev);
             let (mut rev, mut left, mut executed) = (expected_rev, actions, 0);
@@ -458,11 +464,11 @@ async fn call_tool(name: &str, args: Value, session: &Session) -> Result<Value> 
             };
             match &mut resp {
                 ServerResponse::Error { error } => error.executed_actions = Some(executed),
-                ServerResponse::BatchResult { executed_actions, .. } => *executed_actions = executed,
+                ServerResponse::BatchResult { executed_actions, .. } => *executed_actions = executed + waits,
                 _ => {}
             }
             let is_error = matches!(resp, ServerResponse::Error { .. });
-            let (answer, news) = with_news(&resp, session, LOOK_INTERVAL).await;
+            let (answer, news) = with_news(&resp, session, pace).await;
             let mut result = text_result(is_error, &answer);
             if let (Some(bytes), Some(content)) = (&img_bytes, result["content"].as_array_mut()) {
                 content.push(image_content(bytes));
@@ -518,7 +524,7 @@ async fn call_tool(name: &str, args: Value, session: &Session) -> Result<Value> 
                 })
                 .await?;
             let is_error = matches!(resp, ServerResponse::Error { .. });
-            Ok(text_result(is_error, &with_news(&resp, session, LOOK_INTERVAL).await.0))
+            Ok(text_result(is_error, &with_news(&resp, session, Pace::QUICK).await.0))
         }
         "desktop_launch" => {
             let cmd: Vec<String> = serde_json::from_value(
@@ -542,7 +548,7 @@ async fn call_tool(name: &str, args: Value, session: &Session) -> Result<Value> 
                 return Ok(format_text_result(&resp));
             }
             let opened = wait_for_window(session, &before).await;
-            let (mut answer, news) = with_news(&resp, session, LAUNCH_LOOK_INTERVAL).await;
+            let (mut answer, news) = with_news(&resp, session, Pace::LAUNCH).await;
             if !opened {
                 answer["note"] = json!("no window opened yet; use desktop_wait with window_opened, or check the command");
             }
@@ -574,7 +580,7 @@ async fn call_tool(name: &str, args: Value, session: &Session) -> Result<Value> 
                 .call(ClientMessage::RespondPortal { request_id, result })
                 .await?;
             let is_error = matches!(resp, ServerResponse::Error { .. });
-            Ok(text_result(is_error, &with_news(&resp, session, LOOK_INTERVAL).await.0))
+            Ok(text_result(is_error, &with_news(&resp, session, Pace::QUICK).await.0))
         }
         "desktop_request_human" => {
             let window_id = args

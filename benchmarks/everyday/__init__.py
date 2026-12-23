@@ -95,7 +95,7 @@ TASKS["orders"]["expected_json"]["order"] = max(
 TASKS["expenses"]["setup"] = "mkdir -p /tmp/files; echo 'Train 48.50 EUR' > /tmp/files/train.txt; " + SITE
 
 TIPS = {
-    "wayagent": "Use refs from the element trees; use desktop_snapshot only for what they lack.",
+    "wayagent": "",
     "regular": "Use screenshots and mouse or keyboard. Use Ctrl+L in file dialogs.",
 }
 
@@ -112,7 +112,7 @@ def tasks():
             goal = f"Launch `{browser} {url}`. {goal}"
         for backend, tip in TIPS.items():
             item["prompt_" + backend] = (
-                f"Use only {backend} desktop MCP tools. {goal} {tip} "
+                f"Use only {backend} desktop MCP tools. {goal} {tip + ' ' if tip else ''}"
                 "Do not run commands other than launching the requested apps. Reply DONE."
             )
         yield item

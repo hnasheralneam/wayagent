@@ -1511,7 +1511,20 @@ impl Batch<'_> {
             replace,
             submit: false,
         };
-        if text.len() <= MAX_KEYED_TEXT && crate::input::can_type_by_key(&text) {
+        let by_key = text.len() <= MAX_KEYED_TEXT && crate::input::can_type_by_key(&text);
+        // While LibreOffice loads its dictionaries, keys can overtake each other. A paste
+        // arrives in one piece.
+        let prose = by_key && text.chars().count() > crate::input::MAX_KEYED_CHARS && {
+            self.flush().await?;
+            match &self.ctx.a11y {
+                Some(a11y) => a11y.writes_prose(self.window_id).await,
+                None => false,
+            }
+        };
+        if prose {
+            debug!("pasting into a document paragraph");
+        }
+        if by_key && !prose {
             if replace {
                 self.pending.push((typing(String::new(), true), false));
             }

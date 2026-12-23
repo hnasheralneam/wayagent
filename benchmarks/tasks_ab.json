@@ -32,7 +32,7 @@
     "difficulty": "4 - Hard (Vision Grid)",
     "output_file": "/tmp/ab-t4.txt",
     "expected_exact": "HIT:GREEN",
-    "prompt_wayagent": "Using ONLY the wayagent MCP tools: launch `python3 /home/sysadmin/wayagent/benchmarks/bench_app.py --mode canvas --out {out}`. Take a snapshot to locate the GREEN rectangle among Red, Green, and Blue, and click inside the GREEN rectangle using `click_pos`. Reply DONE when finished.",
+    "prompt_wayagent": "Using ONLY the wayagent MCP tools: launch `python3 /home/sysadmin/wayagent/benchmarks/bench_app.py --mode canvas --out {out}`. Locate the GREEN rectangle among Red, Green, and Blue, and click inside the GREEN rectangle. Reply DONE when finished.",
     "prompt_regular": "Using ONLY the regular desktop computer-use MCP tools: launch `python3 /home/sysadmin/wayagent/benchmarks/bench_app.py --mode canvas --out {out}`. Wait 1000ms, take a screenshot (`computer_screenshot`) to locate the GREEN rectangle among Red, Green, and Blue on the 1280x720 screen, and click inside the GREEN rectangle using `computer_click`. Reply DONE when finished."
   },
   {

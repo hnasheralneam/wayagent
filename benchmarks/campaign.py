@@ -63,7 +63,7 @@ def tasks():
         for backend, tip in [
             (
                 "wayagent",
-                "Use refs from the element trees; use desktop_snapshot only for what they lack.",
+                "",
             ),
             (
                 "regular",
@@ -73,8 +73,7 @@ def tasks():
             t["prompt_" + backend] = (
                 f"Use only {backend} desktop MCP tools. "
                 + goal
-                + " "
-                + tip
+                + (" " + tip if tip else "")
                 + " Do not run commands other than launching the requested app. Reply DONE."
             )
         items.append(t)
