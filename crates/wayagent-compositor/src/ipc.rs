@@ -1217,6 +1217,10 @@ async fn finish_takeover(ctx: &Arc<IpcContext>, session_id: &str, reason: &str) 
 /// GTK4 buttons play a 250 ms press animation before a semantic click takes effect.
 const SEMANTIC_CLICK_DELAY: Duration = Duration::from_millis(300);
 
+/// How long an application gets to lay out its window again, at least and at most.
+const LAYOUT_DELAY: Duration = Duration::from_millis(100);
+const LAYOUT_LIMIT: Duration = Duration::from_millis(600);
+
 /// Calc occasionally needed more than 200 ms.
 const CLICK_TO_KEY_DELAY: Duration = Duration::from_millis(500);
 
@@ -1277,6 +1281,7 @@ impl Batch<'_> {
                     self.executed += 1;
                 }
                 Action::ClickRef { ref_id, button } => {
+                    self.let_layout_land(&ref_id).await?;
                     let mut a11y = self.ready_for_semantic_action().await?;
                     if let Some((x, y)) = a11y.closed_list_of(self.window_id, &ref_id).await {
                         // The options of a closed list are in the tree but not on screen.
@@ -1334,7 +1339,10 @@ impl Batch<'_> {
                     text,
                     replace,
                     submit,
-                } => self.type_into_ref(&ref_id, text, replace, submit).await?,
+                } => {
+                    self.let_layout_land(&ref_id).await?;
+                    self.type_into_ref(&ref_id, text, replace, submit).await?
+                }
                 Action::TypeText {
                     ref_id: None,
                     text,
@@ -1362,6 +1370,29 @@ impl Batch<'_> {
             }
         }
         self.flush().await
+    }
+
+    /// An action can move what follows it: choosing an option closes the list and the page
+    /// below it shifts. Before a later action of the batch, let that happen and wait until
+    /// the element stays in place, or its old position would be clicked.
+    async fn let_layout_land(&mut self, ref_id: &str) -> Result<(), WireError> {
+        self.flush().await?;
+        if self.executed == 0 {
+            return Ok(());
+        }
+        let a11y = self.ready_for_semantic_action().await?;
+        tokio::time::sleep(LAYOUT_DELAY).await;
+        let deadline = tokio::time::Instant::now() + LAYOUT_LIMIT;
+        let mut last = a11y.position(self.window_id, ref_id).await;
+        while tokio::time::Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(40)).await;
+            let now = a11y.position(self.window_id, ref_id).await;
+            if now == last {
+                break;
+            }
+            last = now;
+        }
+        Ok(())
     }
 
     /// Applications may move the focus some time after a click. LibreOffice does, and a
@@ -1435,6 +1466,7 @@ impl Batch<'_> {
                 self.type_by_key(&rest).await?;
             }
         }
+        a11y.let_typing_land(self.window_id, ref_id, &text).await;
         if submit {
             self.pending.push((press("Return", vec![]), false));
         }

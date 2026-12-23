@@ -305,6 +305,22 @@ def menu():
     return "country", "Portugal"
 
 
+def batch():
+    """Each action moves what the next one needs: the list closes, then a dialog takes the focus."""
+    do("combo_box.*Language")
+    time.sleep(0.6)
+    refs = [re.search(r"\[(r\d+)\]", lines(p)[0][1])[1] for p in
+            ("list_item.*Norsk", "check_box.*Weekly summary", FIELD + "Nickname", "button.*Save changes")]
+    option, summary, name, save = refs
+    newest(
+        {"op": "click_ref", "ref_id": option},
+        {"op": "click_ref", "ref_id": summary},
+        {"op": "type_text", "ref_id": name, "text": "Ada Li", "replace": True},
+        {"op": "click_ref", "ref_id": save},
+    )
+    return "batch", "Norsk,false,Ada Li"
+
+
 def context():
     do('button "report.pdf', button="right")
     pause()
@@ -353,7 +369,7 @@ SCENARIOS = {
     f.__name__: f
     for f in (
         form, closed_option, notes, combo, modal, dialogs, below, big, frame, shadow, divs, hover,
-        date, upload, late, keys, link, tab, drag, login, otp, banner, menu, context, slider,
+        date, upload, late, keys, link, tab, drag, login, otp, banner, menu, batch, context, slider,
         endless, chat, grid, covered,
     )
 }

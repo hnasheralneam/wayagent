@@ -28,6 +28,7 @@ const MAX_ACTIONS: i32 = 10;
 const MAX_TOOLTIP_CHARS: usize = 100;
 /// Longest plain text of a web page element, in characters.
 const MAX_TEXT_CHARS: usize = 400;
+const TYPING_LAND_LIMIT: std::time::Duration = std::time::Duration::from_millis(400);
 const MAX_PAGE_CHARS: usize = 4000;
 /// How much of the end of a terminal is shown, in characters.
 const MAX_TERMINAL_CHARS: usize = 2000;
@@ -633,6 +634,12 @@ impl A11yBridge {
                 let text = proxy.get_text(from, len).await.ok();
                 return (None, text.map(|t| last_chars(t.trim_end(), MAX_TERMINAL_CHARS)));
             }
+            // A drop-down built from plain elements has its choice only as text.
+            if role == Role::ComboBox && !name.is_empty() && interfaces.contains(Interface::Text) {
+                let text = async { proxy!(self, TextProxy, id)?.get_text(0, MAX_VALUE_CHARS as i32).await.ok() };
+                let text = one_line(text.await.unwrap_or_default().replace('\u{fffc}', " ").trim());
+                return (None, Some(text).filter(|t| !t.is_empty() && *t != name));
+            }
             let holds_text = matches!(
                 role,
                 Role::Text
@@ -1061,6 +1068,40 @@ impl A11yBridge {
         let contents = self.contents(&(node.bus_name, node.object_path)).await?.1?;
         let cut = &text[..text.len() - last.len_utf8()];
         (!contents.contains(text) && contents.ends_with(cut)).then(|| last.to_string())
+    }
+
+    /// WebKitGTK handles keys and clicks in separate queues, so a click can overtake the
+    /// last keys typed before it. Wait until a field in such a page shows the text; a
+    /// password or reformatted field never does, so stop after a while.
+    pub async fn let_typing_land(&self, window_id: &str, ref_id: &str, text: &str) {
+        let key = (window_id.to_string(), ref_id.to_string());
+        let Some(node) = self.ref_table.read().await.get(&key).cloned() else {
+            return;
+        };
+        if self.is_pid_locked(node.pid).await || !self.is_embedded(&node.bus_name).await {
+            return;
+        }
+        let id = (node.bus_name, node.object_path);
+        let typed = async {
+            loop {
+                let contents = self.contents(&id).await.and_then(|c| c.1);
+                if contents.is_some_and(|c| c.contains(text)) {
+                    return;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+        };
+        let _ = tokio::time::timeout(TYPING_LAND_LIMIT, typed).await;
+    }
+
+    /// Where an element is now, without scrolling to it.
+    pub async fn position(&self, window_id: &str, ref_id: &str) -> Option<Rect> {
+        let key = (window_id.to_string(), ref_id.to_string());
+        let node = self.ref_table.read().await.get(&key).cloned()?;
+        if self.is_pid_locked(node.pid).await {
+            return None;
+        }
+        self.current_bbox(&node).await
     }
 
     async fn current_bbox(&self, node: &ResolvedRef) -> Option<Rect> {
