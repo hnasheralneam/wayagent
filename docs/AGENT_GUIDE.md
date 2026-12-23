@@ -169,7 +169,10 @@ Some icon views list no files. Switch to the list view (`press_key ctrl+2` in Th
 - `desktop_state` lists every open window, even when you ask for one `window_id`. A window with `parent_window_id` is usually a dialog that blocks its parent: deal with it first, or input to the parent is ignored.
 
 ### `children_not_listed=N`
-- The element has too many children to list, or is a submenu of a closed menu (open the menu to list it). A spreadsheet shows the filled cells that are on screen as `value="A1=15 B1=27 C1=42"`. Use the keyboard (type, `Tab`, `Return`, arrows) or a snapshot with `click_pos`.
+- The element has too many children to list, or is a submenu of a closed menu (open the menu to list it). A spreadsheet shows the filled cells that are on screen as `value="A1=15 B1=27 C1=42"`. `active=A2` is the cell that typing goes to. Use the keyboard (type, `Tab`, `Return`, arrows) or a snapshot with `click_pos`.
+
+### Tables
+- A table of plain cells has one line per row, and each cell has its own ref: `[r41] row "1" | [r42] "Region" | [r43] "Units"`.
 
 ### Canvases
 - A canvas is listed with its place: `[r93] drawing_area bbox=54,130,773,570` (x, y, width, height). `drag` and `click_pos` take the same pixels as a picture from `desktop_snapshot`.

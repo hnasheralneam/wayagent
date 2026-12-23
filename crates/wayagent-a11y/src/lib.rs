@@ -621,7 +621,14 @@ impl A11yBridge {
         }
         let child_count = child_count.map(|n| n.max(0) as usize).ok();
 
-        let states = [
+        let is_sheet = role == Role::Table && child_count.is_some_and(|n| n > MAX_LISTABLE_CHILDREN);
+        let (filled, active) = if is_sheet {
+            self.cells_on_screen(id).await.unwrap_or_default()
+        } else {
+            (None, None)
+        };
+
+        let mut states: Vec<String> = [
             (State::Focused, "focused"),
             (State::Enabled, "enabled"),
             (State::Checked, "checked"),
@@ -633,6 +640,8 @@ impl A11yBridge {
         .filter(|(state, _)| state_set.contains(*state))
         .map(|(_, label)| label.to_string())
         .collect();
+        // Typing goes there, and the cells themselves are not listed.
+        states.extend(active.map(|cell| format!("active={cell}")));
 
         // Query actions only when the accessible advertises org.a11y.atspi.Action
         // (avoids ATK_IS_ACTION CRITICAL spam on GTK3 widgets).
@@ -680,8 +689,8 @@ impl A11yBridge {
         };
         // Password contents are never read, only their length.
         let value = async {
-            if role == Role::Table && child_count.is_some_and(|n| n > MAX_LISTABLE_CHILDREN) {
-                return (None, self.filled_cells(id).await);
+            if is_sheet {
+                return (None, filled);
             }
             if role == Role::Terminal && interfaces.contains(Interface::Text) {
                 let Some(proxy) = proxy!(self, TextProxy, id) else {
@@ -1097,8 +1106,9 @@ impl A11yBridge {
         states.is_some_and(|s| s.contains(State::Editable) && !s.contains(State::MultiLine))
     }
 
-    /// The filled cells of a spreadsheet that are on screen, as `A1=15 B1=27`.
-    async fn filled_cells(&self, id: &ObjectId) -> Option<String> {
+    /// The filled cells of a spreadsheet that are on screen, as `A1=15 B1=27`, and the
+    /// address of the active cell.
+    async fn cells_on_screen(&self, id: &ObjectId) -> Option<(Option<String>, Option<String>)> {
         let area = self.reported_extents(id).await?;
         let component = proxy!(self, ComponentProxy, id)?;
         let table = proxy!(self, TableProxy, id)?;
@@ -1118,17 +1128,28 @@ impl A11yBridge {
             async move {
                 let cell = table.get_accessible_at(row, column).await.ok()?;
                 let cell = (cell.name_as_str()?.to_string(), cell.path_as_str().to_string());
-                let text = proxy!(self, TextProxy, &cell)?;
-                let len = text.character_count().await.ok().filter(|len| *len > 0)?;
-                let text = text.get_text(0, len.min(MAX_VALUE_CHARS as i32)).await.ok()?;
-                let name = proxy!(self, AccessibleProxy, &cell)?.name().await.ok()?;
+                let (text, element) = (proxy!(self, TextProxy, &cell)?, proxy!(self, AccessibleProxy, &cell)?);
+                let (len, states) = tokio::join!(text.character_count(), element.get_state());
+                let len = len.unwrap_or(0);
+                let active = states.is_ok_and(|states| states.contains(State::Focused));
+                if len <= 0 && !active {
+                    return None;
+                }
+                let name = element.name().await.ok()?;
                 // Some versions append the contents to the address.
                 let address = name.split(' ').next().unwrap_or("").to_string();
-                Some(format!("{address}={}", one_line(&text)))
+                let text = match len {
+                    1.. => text.get_text(0, len.min(MAX_VALUE_CHARS as i32)).await.ok(),
+                    _ => None,
+                };
+                Some((address, text, active))
             }
         });
-        let filled: Vec<String> = cells.buffered(16).filter_map(|cell| async move { cell }).collect().await;
-        Some(filled.join(" ").chars().take(MAX_PAGE_CHARS).collect()).filter(|s: &String| !s.is_empty())
+        let cells: Vec<_> = cells.buffered(16).filter_map(|cell| async move { cell }).collect().await;
+        let active = cells.iter().find(|(_, _, active)| *active).map(|(address, ..)| address.clone());
+        let filled = cells.iter().filter_map(|(address, text, _)| Some(format!("{address}={}", one_line(text.as_ref()?))));
+        let filled: String = filled.collect::<Vec<_>>().join(" ").chars().take(MAX_PAGE_CHARS).collect();
+        Some((Some(filled).filter(|s| !s.is_empty()), active.filter(|address| !address.is_empty())))
     }
 
     /// Length and text of a field. The text of a password field is not read.
