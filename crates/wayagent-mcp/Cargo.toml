@@ -25,6 +25,7 @@ tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 wayagent-proto.workspace = true
+wayagent-vision.workspace = true
 
 [dev-dependencies]
 wayagent-launcher.workspace = true

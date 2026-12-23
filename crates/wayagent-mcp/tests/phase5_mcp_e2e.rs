@@ -164,6 +164,8 @@ async fn phase5_full_mcp_stdio_e2e() {
         json!({ "cmd": [fixture.to_string_lossy()] }),
     );
     assert_eq!(launched["result"]["isError"], false);
+    let launched = parse_tool_text(&launched);
+    assert!(launched["changes"].as_str().unwrap().contains("button \"Save\""), "{launched}");
 
     // 3. desktop_state until Save button appears in AT-SPI2 tree
     let (state_rev, window_id, save_ref) = {
@@ -302,4 +304,31 @@ async fn phase5_full_mcp_stdio_e2e() {
     }
     assert_eq!(std::fs::read_to_string(&out_file).unwrap(), "initial-content");
     let _ = std::fs::remove_file(&out_file);
+
+    // 7. The short form: names instead of refs, no window or revision, and only the news back
+    let acted = parse_tool_text(&call_tool(
+        &mut stdin,
+        &mut stdout,
+        11,
+        "desktop_act",
+        json!({ "actions": [
+            { "op": "type_text", "ref_id": "Document", "text": "Ada", "replace": true },
+            { "op": "click", "ref": "Save" }
+        ] }),
+    ));
+    let changes = acted["changes"].as_str().unwrap();
+    assert!(changes.contains("value=\"Ada\"") && !changes.contains("whole tree"), "{acted}");
+    let req_id = &acted["portal_request"]["request_id"];
+    assert!(req_id.is_string(), "{acted}");
+    call_tool(&mut stdin, &mut stdout, 12, "desktop_portal_respond", json!({ "request_id": req_id, "cancel": true }));
+
+    // 8. A stale revision comes back with the current one, a wrong name with advice
+    let act = |rev: Value, name: &str| {
+        json!({ "expected_rev": rev, "actions": [{ "op": "click_ref", "ref_id": name }] })
+    };
+    let stale = call_tool(&mut stdin, &mut stdout, 13, "desktop_act", act(json!(1), "Save"));
+    assert_eq!(stale["result"]["isError"], true);
+    assert!(parse_tool_text(&stale)["state_rev"].as_u64().unwrap() > 1, "{stale}");
+    let unknown = call_tool(&mut stdin, &mut stdout, 14, "desktop_act", act(Value::Null, "Nonsense"));
+    assert!(unknown["result"]["content"][0]["text"].as_str().unwrap().contains("no element named"), "{unknown}");
 }

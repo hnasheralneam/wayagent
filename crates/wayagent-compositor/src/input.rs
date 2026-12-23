@@ -107,12 +107,12 @@ pub fn execute_action(
             );
             Ok(())
         }
-        Action::ClickRef { .. } => {
-            // Semantic ClickRef is resolved in IPC layer via wayagent-a11y before reaching here,
+        Action::ClickRef { .. } | Action::DragRef { .. } => {
+            // Refs are resolved in IPC layer via wayagent-a11y before reaching here,
             // or falls back to ClickPos when bbox is known.
             Err(WireError::new(
                 ErrorCode::ErrInvalidAction,
-                "ClickRef must be resolved via AT-SPI2 or mapped to ClickPos",
+                "refs must be resolved to positions first",
             ))
         }
         Action::TypeText {

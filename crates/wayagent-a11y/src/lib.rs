@@ -8,6 +8,7 @@ use atspi::proxy::action::ActionProxy;
 use atspi::proxy::application::ApplicationProxy;
 use atspi::proxy::component::ComponentProxy;
 use atspi::proxy::editable_text::EditableTextProxy;
+use atspi::proxy::table::TableProxy;
 use atspi::proxy::text::TextProxy;
 use atspi::{CoordType, Interface, Role, State};
 use futures_util::StreamExt;
@@ -29,6 +30,8 @@ const MAX_TOOLTIP_CHARS: usize = 100;
 /// Longest plain text of a web page element, in characters.
 const MAX_TEXT_CHARS: usize = 400;
 const TYPING_LAND_LIMIT: std::time::Duration = std::time::Duration::from_millis(400);
+/// A maximised spreadsheet window shows several hundred cells.
+const MAX_CELLS: usize = 1500;
 const MAX_PAGE_CHARS: usize = 4000;
 /// How much of the end of a terminal is shown, in characters.
 const MAX_TERMINAL_CHARS: usize = 2000;
@@ -346,7 +349,7 @@ impl A11yBridge {
         if long_page {
             compact.push_str(LONG_PAGE_NOTE);
         }
-        format_nodes(&nodes, 0, &mut compact);
+        format_nodes(&nodes, 0, false, &mut compact);
 
         let tree = A11yTree {
             state_rev,
@@ -624,6 +627,9 @@ impl A11yBridge {
         };
         // Password contents are never read, only their length.
         let value = async {
+            if role == Role::Table && child_count.is_some_and(|n| n > MAX_LISTABLE_CHILDREN) {
+                return (None, self.filled_cells(id).await);
+            }
             if role == Role::Terminal && interfaces.contains(Interface::Text) {
                 let Some(proxy) = proxy!(self, TextProxy, id) else {
                     return (None, None);
@@ -961,6 +967,40 @@ impl A11yBridge {
     }
 
     /// Length and text of a field. The text of a password field is not read.
+    /// The filled cells of a spreadsheet that are on screen, as `A1=15 B1=27`.
+    async fn filled_cells(&self, id: &ObjectId) -> Option<String> {
+        let area = self.reported_extents(id).await?;
+        let component = proxy!(self, ComponentProxy, id)?;
+        let table = proxy!(self, TableProxy, id)?;
+        let columns = table.n_columns().await.ok().filter(|n| *n > 0)?;
+        let mut corners = [(0, 0); 2];
+        let points = [(area.x + 2, area.y + 2), (area.x + area.width - 4, area.y + area.height - 4)];
+        for (corner, (x, y)) in corners.iter_mut().zip(points) {
+            let cell = component.get_accessible_at_point(x, y, CoordType::Window).await.ok()?;
+            let cell = (cell.name_as_str()?.to_string(), cell.path_as_str().to_string());
+            let index = proxy!(self, AccessibleProxy, cell)?.get_index_in_parent().await.ok()?;
+            *corner = (index / columns, index % columns);
+        }
+        let [(top, left), (bottom, right)] = corners;
+        let places = (top..=bottom).flat_map(|row| (left..=right).map(move |column| (row, column)));
+        let cells = futures_util::stream::iter(places.take(MAX_CELLS)).map(|(row, column)| {
+            let table = &table;
+            async move {
+                let cell = table.get_accessible_at(row, column).await.ok()?;
+                let cell = (cell.name_as_str()?.to_string(), cell.path_as_str().to_string());
+                let text = proxy!(self, TextProxy, &cell)?;
+                let len = text.character_count().await.ok().filter(|len| *len > 0)?;
+                let text = text.get_text(0, len.min(MAX_VALUE_CHARS as i32)).await.ok()?;
+                let name = proxy!(self, AccessibleProxy, &cell)?.name().await.ok()?;
+                // Some versions append the contents to the address.
+                let address = name.split(' ').next().unwrap_or("").to_string();
+                Some(format!("{address}={}", one_line(&text)))
+            }
+        });
+        let filled: Vec<String> = cells.buffered(16).filter_map(|cell| async move { cell }).collect().await;
+        Some(filled.join(" ").chars().take(MAX_PAGE_CHARS).collect()).filter(|s: &String| !s.is_empty())
+    }
+
     async fn contents(&self, id: &ObjectId) -> Option<(i32, Option<String>)> {
         let len = self.char_count(id).await?;
         let role = proxy!(self, AccessibleProxy, id)?.get_role().await.ok()?;
@@ -1501,7 +1541,14 @@ fn hash_nodes(
     }
 }
 
-fn format_nodes(nodes: &[A11yNode], indent: usize, out: &mut String) {
+/// An entry of a menu, without anything below it.
+fn is_plain_entry(n: &A11yNode) -> bool {
+    n.children.is_empty() && matches!(n.role.as_str(), "menu_item" | "check_menu_item" | "radio_menu_item" | "menu")
+}
+
+/// One line per element. The entries of a menu bar's menus share the line of their menu:
+/// office applications have hundreds, one line each would be most of the tree.
+fn format_nodes(nodes: &[A11yNode], indent: usize, in_menu_bar: bool, out: &mut String) {
     for n in nodes {
         for _ in 0..indent {
             out.push_str("  ");
@@ -1529,8 +1576,25 @@ fn format_nodes(nodes: &[A11yNode], indent: usize, out: &mut String) {
         if let Some(n) = n.omitted_children {
             out.push_str(&format!(" children_not_listed={n}"));
         }
+        let in_menu_bar = in_menu_bar || n.role == "menu_bar";
+        let folds = in_menu_bar && n.role == "menu";
+        let (entries, below): (Vec<&A11yNode>, Vec<&A11yNode>) =
+            n.children.iter().partition(|child| folds && is_plain_entry(child));
+        for (i, entry) in entries.iter().filter(|entry| !entry.name.trim().is_empty()).enumerate() {
+            out.push_str(if i == 0 { " items: " } else { " " });
+            out.push_str(&format!("[{}] \"{}\"", entry.ref_id, entry.name.trim().replace('"', "\\\"")));
+            for st in entry.states.iter().filter(|st| *st != "enabled") {
+                out.push(' ');
+                out.push_str(st);
+            }
+            if entry.role == "menu" {
+                out.push_str(" submenu");
+            }
+        }
         out.push('\n');
-        format_nodes(&n.children, indent + 1, out);
+        for child in below {
+            format_nodes(std::slice::from_ref(child), indent + 1, in_menu_bar, out);
+        }
     }
 }
 
@@ -1571,6 +1635,26 @@ mod tests {
         let mut h = blake3::Hasher::new();
         hash_nodes(nodes, "w1", refs, &mut h);
         h.finalize().to_hex().to_string()
+    }
+
+    #[test]
+    fn menu_bar_entries_share_a_line() {
+        let node = |id: &str, role: &str, name: &str, children| A11yNode {
+            role: role.into(),
+            children,
+            ..mk_node(id, name, vec![], None)
+        };
+        let file = node("r1", "menu", "File", vec![
+            node("r2", "menu_item", "Open...   ", vec![]),
+            node("r3", "menu_item", "", vec![]),
+            node("r4", "menu", "Recent", vec![]),
+            node("r5", "menu", "Export", vec![node("r6", "menu_item", "PDF", vec![])]),
+        ]);
+        let choice = node("r7", "menu", "Colour", vec![node("r8", "menu_item", "Red", vec![])]);
+        let mut out = String::new();
+        format_nodes(&[node("r9", "menu_bar", "", vec![file]), choice], 0, false, &mut out);
+        assert_eq!(out, "[r9] menu_bar\n  [r1] menu \"File\" items: [r2] \"Open...\" [r4] \"Recent\" submenu\n    \
+                         [r5] menu \"Export\" items: [r6] \"PDF\"\n[r7] menu \"Colour\"\n  [r8] menu_item \"Red\"\n");
     }
 
     #[test]

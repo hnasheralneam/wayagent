@@ -10,9 +10,9 @@ This page is written **specifically for LLM agents** interacting with Linux desk
 
 | Tool | Purpose | Vision Tokens |
 | --- | --- | :---: |
-| `desktop_launch(cmd, env?)` | Spawn an application inside the isolated Wayland + D-Bus + AT-SPI2 session. | 0 |
-| `desktop_state(window_id?, include_bboxes?)` | Get current `state_rev`, open windows (`w1`, `w2`, ...), and token-compact AT-SPI2 trees with ref handles (`r1`, `r2`, ...). | 0 |
-| `desktop_act(window_id, expected_rev, actions[], wait_settle_ms?, return_dirty_crop?)` | Execute a multi-step action macro atomically against `expected_rev`. | 0 (unless `return_dirty_crop: true`) |
+| `desktop_launch(cmd, env?)` | Start an application, wait for its window (up to 15 s) and return its element tree. | 0 |
+| `desktop_act(actions[], window_id?, expected_rev?, wait_settle_ms?, return_dirty_crop?)` | Do one or more things in a window and return what changed. | 0 (unless `return_dirty_crop: true`) |
+| `desktop_state(window_id?, include_bboxes?)` | All windows and full trees. Needed only when you lost track, or for positions. | 0 |
 | `desktop_wait(condition, timeout_ms)` | Block cleanly until `portal_request`, `settled`, `window_opened`, `tree_changed`, or `human_takeover_completed`. | 0 |
 | `desktop_portal_respond(request_id, paths[] \| cancel)` | Satisfy an intercepted File Open/Save or OpenURI dialog directly without any file-picker UI. | 0 |
 | `desktop_snapshot(window_id, mode)` | Visual fallback (`"dirty"`, `"full"`, or `"grid"` with 64 px `A1`–`T11` Set-of-Mark overlay). Use **only** when the semantic tree is insufficient. | High |
@@ -25,16 +25,27 @@ This page is written **specifically for LLM agents** interacting with Linux desk
 Follow this exact loop for 95% of desktop tasks:
 
 ```text
-1. desktop_launch(["/path/to/app", ...])
-2. desktop_state({ include_bboxes: true })        -> read state_rev, window_id ("w1"), and ref_ids ("r2", "r5")
-3. desktop_act({ window_id: "w1", expected_rev: 2, actions: [...], wait_settle_ms: 200 })
-4. If you clicked Save/Open/Export:
-     desktop_wait({ condition: { condition: "portal_request" }, timeout_ms: 5000 })
+1. desktop_launch({ cmd: ["/path/to/app", ...] })     -> window "w1" with its tree: refs "r2", "r5", ...
+2. desktop_act({ actions: [...] })                    -> changes: new or changed lines, new windows
+3. Did the answer contain a portal_request (after Save/Open/Export)?
      desktop_portal_respond({ request_id: "...", paths: ["/tmp/output.txt"] })
-5. Verify outcome via desktop_state (or return DONE).
+4. The last answer already shows the outcome. Return DONE.
 ```
 
-**No portal request in step 4?** If it returns `matched: false` (it returns early, with the dialog as a `window_opened` event, when the app shows its own), the app draws its own dialog (Mousepad, LibreOffice): call `desktop_state`, find the new window (often containing a `file_chooser`), set its name field to the absolute path with `replace: true` and click its Save/Open button.
+### Reading `changes`
+```text
+w1 "Settings" (new or changed lines)
+    [r4] entry "Name" focused editable value="Ada Li"
+gone: r9 r10
+w2 "Save changes?" (whole tree)
+[r1] frame "Save changes?"
+  [r2] button "Save"
+```
+Lines that are not mentioned are as you last saw them. `nothing visible in the trees` means the action ran but changed nothing that is listed: canvases need a snapshot, slow pages a `desktop_wait` for `tree_changed`.
+
+wayagent remembers what it has shown only on a stdio connection. Over HTTP the trees come back whole and `expected_rev` is required.
+
+**A window with a `file_chooser` instead?** The application draws its own dialog (Mousepad, LibreOffice): set its name field to the absolute path with `replace: true` and click its Save/Open button.
 
 ---
 
@@ -48,6 +59,10 @@ Every element in `actions[]` uses `"op"` as its discriminator:
 ```
 Executes AT-SPI2 `DoAction` (`click`/`activate`/`press`) directly. Elements without such an action (list items, text fields) are clicked at their current on-screen center, after scrolling them into view if they are on a longer page. `"button": "right"` opens context menus.
 
+`ref_id` may also be the exact name of an element, or a part that only one element has: `"ref_id": "Save changes"`. If several match, the error lists their refs.
+
+The entries of a menu bar are listed behind their menu (`[r17] menu "File" items: [r8] "Save" [r9] "Save As..."`) and can be clicked without opening it.
+
 An option of a closed dropdown opens the list first. If that changes the window you get `ERR_STALE_STATE` or `ERR_INVALID_ACTION`: read the state again and click the option in the open list.
 
 ### Type or Replace Text
@@ -55,11 +70,19 @@ An option of a closed dropdown opens the list first. If that changes the window 
 { "op": "type_text", "ref_id": "r2", "text": "WayAgent-Bench-42", "replace": true, "submit": false }
 ```
 - **Always set `"replace": true`** when replacing pre-filled input text. With `"replace": false`, text is appended to the existing value.
+- Without `ref_id`, tabs press Tab and line breaks Return: `"15\t27\n8\t9\n"` fills two spreadsheet rows, starting at the selected cell.
 - Without `ref_id`, text goes to whatever has the focus, as key presses. Multi-line, non-ASCII or very long text (over 256 characters) is pasted instead. `ERR_TIMEOUT` means nothing accepted the paste: focus a text field first.
 
 ### Click Coordinates (Canvas / Fallback)
 ```json
 { "op": "click_pos", "x": 864, "y": 400, "button": "left" }
+{ "op": "click_pos", "cell": "N7" }
+```
+`x` and `y` are the pixels of a snapshot; `cell` is a cell of a `grid` snapshot.
+
+### Drag an Element onto Another
+```json
+{ "op": "drag_ref", "from_ref": "r8", "to_ref": "r12" }
 ```
 
 ### Drag Pointer (Drawing / Sliders / Selection)
@@ -111,24 +134,21 @@ wayagent ctl wait '{"condition":{"condition":"portal_request"}}'
 
 ### Batch results
 - Errors carry `executed_actions`: how many actions of the batch already ran. Do not repeat those blindly.
-- On success, `current_rev` appears only if the desktop already moved past `new_rev`. Call `desktop_state` before acting again; do not just pass `current_rev` along.
+- `state_rev` belongs to the state shown in the same answer.
 - The revision is rechecked before each accessibility action, but an application can still open a window in the instant between the check and the action.
 
 ### `ERR_STALE_STATE`
-- **What happened**: `state_rev` incremented between your last `desktop_state` and `desktop_act` (for example, an unexpected modal popup opened or a window resized). `wayagent` **aborted your batch before the next action**; `executed_actions` says how many had already run (0 if it was stale from the start).
-- **What to do**:
-  1. Call `desktop_state({ include_bboxes: true })`.
-  2. Check `windows[]` — if a modal popup (`w2`, `is_popup: true`) appeared, interact with `window_id: "w2"` using the new `state_rev`.
-  3. After dismissing the modal, call `desktop_state` again to get the updated `state_rev` for `w1`.
+- **What happened**: the desktop changed between the last state you were shown and your `desktop_act` (for example, a popup opened by itself). `wayagent` **aborted your batch before the next action**; `executed_actions` says how many had already run (0 if it was stale from the start).
+- **What to do**: the answer already contains the new state in `changes`. If a dialog (`dialog_of`) appeared, deal with it first, then repeat the actions that did not run.
 
 ### Tabs & Multi-View UIs
-- When switching tabs (e.g., `GtkNotebook`), click the tab ref first, then call `desktop_state` again — newly revealed controls get fresh `ref_id`s and updated `bbox` coordinates.
+- When switching tabs (e.g., `GtkNotebook`), click the tab first; its controls are in the answer.
 
 ### Web browsers
-- To open an address, send one batch: `press_key ctrl+l`, `type_text` with the URL, `press_key Return`. Pages need a moment to load: `desktop_wait` for `tree_changed` or `settled`, then `desktop_state`.
-- `[long page: only what is on screen is listed ...]` means there is more: `scroll` by `dy: 600` over the page and read the state again.
+- To open an address, send one batch: `press_key ctrl+l`, `type_text` with the URL, `press_key Return`. If the answer still shows the old page, `desktop_wait` for `tree_changed`.
+- `[long page: only what is on screen is listed ...]` means there is more: `scroll` by `dy: 600` over the page; the answer lists what came into view.
 - Date fields: click the month and type the digits (`12252026`), or pick the day if a calendar opens.
-- Drag-and-drop works with one `drag` between the centers of the two elements (`include_bboxes: true` gives positions).
+- Drag-and-drop works with one `drag_ref`.
 - Prompts such as "Save password?" take the keyboard; `press_key Escape` closes them.
 
 ### File managers
@@ -141,7 +161,7 @@ Some icon views list no files. Switch to the list view (`press_key ctrl+2` in Th
 - `desktop_state` lists every open window, even when you ask for one `window_id`. A window with `parent_window_id` is usually a dialog that blocks its parent: deal with it first, or input to the parent is ignored.
 
 ### `children_not_listed=N`
-- The element has too many children to list, such as the cells of a spreadsheet, or is a submenu of a closed menu (open the menu to list it). Use the keyboard (type, `Tab`, `Return`, arrows) or a snapshot with `click_pos`.
+- The element has too many children to list, or is a submenu of a closed menu (open the menu to list it). A spreadsheet shows the filled cells that are on screen as `value="A1=15 B1=27 C1=42"`. Use the keyboard (type, `Tab`, `Return`, arrows) or a snapshot with `click_pos`.
 
 ### Pure Canvas / Zero-Accessibility Apps (`a11y_node_count < 3`)
 - If `desktop_state` returns `< 3` nodes (OpenGL, Vulkan, games, raw `GtkDrawingArea`), call:
@@ -149,10 +169,7 @@ Some icon views list no files. Switch to the list view (`press_key ctrl+2` in Th
   desktop_snapshot({ "window_id": "w1", "mode": "grid" })
   ```
 - The returned PNG has a high-contrast **64 px coordinate grid** (`A`–`T` columns, `1`–`11` rows on `1280x720`).
-- Cell center formula for `(col, row)`:
-  - `x = (col_index * 64) + 32` (`A=0, B=1, ..., M=12, ...`)
-  - `y = ((row - 1) * 64) + 32`
-  - Example: cell `N7` → `x = 13 * 64 + 32 = 864`, `y = 6 * 64 + 32 = 416`.
+- Click with `{ "op": "click_pos", "cell": "N7" }`, or with the pixels of the picture.
 
 ### `ERR_PRIVACY_CURTAIN` / `ERR_HUMAN_CONTROL_ACTIVE`
 - **What happened**: A human takeover session is active on that surface. The agent cannot read pixels, read AT-SPI2 trees, read clipboard, or inject input until the human releases control.
@@ -164,8 +181,8 @@ Some icon views list no files. Switch to the list view (`press_key ctrl+2` in Th
 
 | Anti-Pattern | Why It Hurts | Do This Instead |
 | --- | --- | --- |
-| Calling `desktop_snapshot(mode="full")` on every turn | Wastes thousands of vision tokens and slows inference 2–5×. | Use `desktop_state` (100–300 text tokens). Only snapshot when semantic nodes are missing. |
-| Calling `desktop_act` with old `expected_rev` after a modal opens | Guaranteed `ERR_STALE_STATE`. | Re-read `desktop_state` whenever windows open/close. |
+| Calling `desktop_snapshot(mode="full")` on every turn | Wastes thousands of vision tokens and slows inference 2–5×. | Read the tree in the answers. Only snapshot when semantic nodes are missing. |
+| Calling `desktop_state` after every action | Costs a turn and repeats what you have. | The answer to each action already shows the changes. |
 | Typing into a pre-filled field without `replace: true` | Appends text to existing value (`initial-contentNewText`). | Pass `"replace": true` in `type_text`. |
-| Trying to click through a visual GTK Save dialog | Apps that use the file portal open no dialog window; `wayagent-portal` intercepts it on D-Bus. | Call `desktop_wait(portal_request)` → `desktop_portal_respond`. |
+| Trying to click through a visual GTK Save dialog | Apps that use the file portal open no dialog window; `wayagent-portal` intercepts it on D-Bus. | Answer the `portal_request` with `desktop_portal_respond`. |
 | Driving Inkscape/GIMP GUI to generate a simple SVG/poster | Small/medium models burn 3–7× more tokens and often fail. | Generate the SVG/HTML directly unless the user specifically requires GUI editing. |

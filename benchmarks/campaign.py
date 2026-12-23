@@ -63,7 +63,7 @@ def tasks():
         for backend, tip in [
             (
                 "wayagent",
-                "Use desktop_state first, latest revision and refs where possible, replace prefilled fields, use grid snapshots for canvases, and for file dialogs wait for portal_request and respond; if none arrives, use the dialog window from desktop_state.",
+                "Use refs from the element trees; use desktop_snapshot only for what they lack. Answer a portal_request with desktop_portal_respond.",
             ),
             (
                 "regular",
@@ -128,11 +128,14 @@ def grade_artifact(kind, path, exec_fn=None):
     return ok, "verified" if ok else "missing or invalid artifact"
 
 
-def matrix(routes, items=None):
-    for rep in range(1, 4):
+def matrix(routes, items=None, reps=3, only_backends=None):
+    for rep in range(1, reps + 1):
         for i, t in enumerate(items or tasks()):
             for model, mode in sorted(routes.items(), key=lambda x: x[1]):
-                if mode == "paired":
+                if only_backends:
+                    turn = (i + rep) % len(only_backends)
+                    backends = only_backends[turn:] + only_backends[:turn]
+                elif mode == "paired":
                     backends = ["wayagent", "regular"][:: 1 if (i + rep) % 2 else -1]
                 elif mode == "semantic" and t["category"] not in (
                     "Visual",
@@ -188,6 +191,13 @@ def main():
         type=int,
         default=1,
         help="multiply the time limits, to see how runs end when they are not cut off (use a separate --log)",
+    )
+    parser.add_argument("--reps", type=int, default=3)
+    parser.add_argument(
+        "--backends",
+        nargs="+",
+        choices=("wayagent", "regular", "playwright"),
+        help="run every task with these instead of those in routes.json (use a separate --log; playwright: browser tasks only)",
     )
     parser.add_argument("--report", action="store_true", help="rebuild the public results afterwards")
     args = parser.parse_args()
@@ -262,7 +272,7 @@ def main():
 
         pending = [
             (t, meta)
-            for t, meta in matrix(routes, items)
+            for t, meta in matrix(routes, items, args.reps, args.backends)
             if key(meta) not in done and (not args.tasks or meta["task_id"] in args.tasks)
         ]
         if args.limit > 0:

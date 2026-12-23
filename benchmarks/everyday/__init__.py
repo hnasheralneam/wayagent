@@ -17,7 +17,9 @@ EPIPHANY = "epiphany-browser --private-instance"
 def web(browser, page, goal, expected):
     return dict(
         setup=SITE,
-        goal=f"Launch `{browser} http://127.0.0.1:8080/{page}`. {goal} The page says \"All done\" when it received your request.",
+        url=f"http://127.0.0.1:8080/{page}",
+        browser=browser,
+        goal=f"{goal} The page says \"All done\" when it received your request.",
         expected_json=expected,
     )
 
@@ -93,7 +95,7 @@ TASKS["orders"]["expected_json"]["order"] = max(
 TASKS["expenses"]["setup"] = "mkdir -p /tmp/files; echo 'Train 48.50 EUR' > /tmp/files/train.txt; " + SITE
 
 TIPS = {
-    "wayagent": "Use desktop_state first, with the latest revision and refs where possible, and desktop_snapshot when refs are missing. For file dialogs wait for portal_request and respond; if none arrives, use the dialog window from desktop_state.",
+    "wayagent": "Use refs from the element trees; use desktop_snapshot only for what they lack. Answer a portal_request with desktop_portal_respond.",
     "regular": "Use screenshots and mouse or keyboard. Use Ctrl+L in file dialogs.",
 }
 
@@ -101,7 +103,13 @@ TIPS = {
 def tasks():
     for number, (name, task) in enumerate(TASKS.items(), 1):
         item = dict(task, id=f"e{number}_{name}", category="Everyday", difficulty="Everyday", output_file="result.txt", shm="1g")
-        goal = item.pop("goal")
+        goal, url, browser = item.pop("goal"), item.pop("url", None), item.pop("browser", None)
+        if url:
+            item["prompt_playwright"] = (
+                f"Use only the browser MCP tools. Open {url}. {goal} "
+                "Do not run commands or scripts in the page. Reply DONE."
+            )
+            goal = f"Launch `{browser} {url}`. {goal}"
         for backend, tip in TIPS.items():
             item["prompt_" + backend] = (
                 f"Use only {backend} desktop MCP tools. {goal} {tip} "

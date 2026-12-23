@@ -1,0 +1,294 @@
+//! What the agent has already been shown, so that every answer can carry just the news.
+
+use std::collections::BTreeMap;
+use std::time::Duration;
+
+use anyhow::{anyhow, Result};
+use serde_json::{json, Map, Value};
+use tokio::sync::Mutex;
+use wayagent_proto::{ClientMessage, ServerEvent, ServerResponse, WaitCondition, WindowInfo};
+
+use crate::client::WayagentClient;
+
+/// Time for the application to answer an action before the first look.
+const ANSWER_DELAY: Duration = Duration::from_millis(120);
+const LOOK_INTERVAL: Duration = Duration::from_millis(100);
+/// Looks at the desktop until two agree; a page that keeps moving is shown as it is.
+const MAX_LOOKS: usize = 5;
+
+#[derive(Debug, Default)]
+struct Shown {
+    rev: u64,
+    windows: Vec<WindowInfo>,
+    /// Lines of each window's tree.
+    trees: BTreeMap<String, Vec<String>>,
+}
+
+/// One agent's connection. Over HTTP requests may come from several agents, so nothing is
+/// remembered there: trees are sent whole and `expected_rev` is required.
+#[derive(Debug)]
+pub struct Session {
+    pub client: WayagentClient,
+    shown: Option<Mutex<Shown>>,
+}
+
+impl Session {
+    pub fn remembering(client: WayagentClient) -> Self {
+        Self { client, shown: Some(Mutex::default()) }
+    }
+
+    pub fn stateless(client: WayagentClient) -> Self {
+        Self { client, shown: None }
+    }
+
+    pub async fn last_rev(&self) -> Option<u64> {
+        let shown = self.shown.as_ref()?.lock().await;
+        (shown.rev > 0).then_some(shown.rev)
+    }
+
+    /// The window an action without `window_id` means: the only one there is.
+    pub async fn only_window(&self) -> Result<String> {
+        let windows = match &self.shown {
+            Some(shown) => shown.lock().await.windows.clone(),
+            None => Vec::new(),
+        };
+        match windows.as_slice() {
+            [one] => Ok(one.window_id.clone()),
+            [] => Err(anyhow!("missing window_id; call desktop_state to list the windows")),
+            many => {
+                let list: Vec<_> = many.iter().map(|w| format!("{} {:?}", w.window_id, w.title)).collect();
+                Err(anyhow!("missing window_id; open windows: {}", list.join(", ")))
+            }
+        }
+    }
+
+    /// The ref of the one element with this name, for agents that name what they see.
+    pub async fn ref_named(&self, window_id: &str, name: &str) -> Result<String> {
+        let is_ref = |s: &str| s.strip_prefix('r').is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+        let name = name.trim().trim_matches(['[', ']']);
+        if is_ref(name) {
+            return Ok(name.to_string());
+        }
+        let lines = match &self.shown {
+            Some(shown) => shown.lock().await.trees.get(window_id).cloned().unwrap_or_default(),
+            None => Vec::new(),
+        };
+        let lines: Vec<String> = lines.iter().flat_map(|l| elements(l)).collect();
+        let quoted = format!("\"{}\"", name.replace('"', "\\\"")).to_lowercase();
+        let mut found: Vec<&String> = lines.iter().filter(|l| l.to_lowercase().contains(&format!(" {quoted}"))).collect();
+        if found.is_empty() && name.chars().count() > 2 {
+            // Browsers often join a control's name with its label or state.
+            let part = name.replace('"', "\\\"").to_lowercase();
+            found = lines.iter().filter(|l| l.split_once('"').is_some_and(|(_, l)| l.to_lowercase().contains(&part))).collect();
+        }
+        // A label usually repeats the name of the control it belongs to.
+        let control = |l: &&String| {
+            !matches!(role(l), "label" | "static" | "paragraph" | "section" | "panel" | "heading" | "image")
+        };
+        if found.len() > 1 && found.iter().any(control) {
+            found.retain(control);
+        }
+        match found.as_slice() {
+            [one] => Ok(ref_of(one).to_string()),
+            [] => Err(anyhow!("no element named {name:?} in {window_id}; use a ref such as \"r5\" from its tree")),
+            many => {
+                let list: Vec<_> = many.iter().take(8).map(|l| l.trim()).collect();
+                Err(anyhow!("{} elements are named {name:?}; use the ref of one: {}", many.len(), list.join("; ")))
+            }
+        }
+    }
+
+    /// Remember a complete answer of `desktop_state`.
+    pub async fn remember(&self, response: &ServerResponse) {
+        let (Some(shown), ServerResponse::State { state_rev, windows, trees }) = (&self.shown, response) else {
+            return;
+        };
+        let mut shown = shown.lock().await;
+        shown.rev = *state_rev;
+        shown.windows = windows.clone();
+        for tree in trees {
+            shown.trees.insert(tree.window_id.clone(), lines_of(&tree.compact_text));
+        }
+        let open: Vec<_> = windows.iter().map(|w| w.window_id.clone()).collect();
+        shown.trees.retain(|id, _| open.contains(id));
+    }
+
+    /// Add to `answer` what is on the desktop now, as far as the agent has not seen it.
+    pub async fn add_news(&self, answer: &mut Map<String, Value>) {
+        tokio::time::sleep(ANSWER_DELAY).await;
+        let mut latest = None;
+        for look in 0..MAX_LOOKS {
+            if look > 0 {
+                tokio::time::sleep(LOOK_INTERVAL).await;
+            }
+            let all = ClientMessage::GetState { window_id: None, include_bboxes: false };
+            let Ok((ServerResponse::State { state_rev, windows, trees }, _)) = self.client.call(all).await else {
+                break;
+            };
+            let same = matches!(&latest, Some((rev, _, _)) if *rev == state_rev);
+            latest = Some((state_rev, windows, trees));
+            if same {
+                break;
+            }
+        }
+        let Some((rev, windows, trees)) = latest else {
+            return;
+        };
+        let nothing = Shown::default();
+        let mut guard = match &self.shown {
+            Some(shown) => Some(shown.lock().await),
+            None => None,
+        };
+        let before = guard.as_deref().unwrap_or(&nothing);
+
+        answer.insert("state_rev".into(), json!(rev));
+        let outline = |w: &[WindowInfo]| w.iter().map(|w| (w.window_id.clone(), w.title.clone())).collect::<Vec<_>>();
+        if outline(&windows) != outline(&before.windows) {
+            answer.insert("windows".into(), json!(windows.iter().map(describe).collect::<Vec<_>>()));
+        }
+        let mut now = BTreeMap::new();
+        let mut news = Vec::new();
+        for tree in &trees {
+            let lines = lines_of(&tree.compact_text);
+            if let Some(text) = difference(before.trees.get(&tree.window_id), &lines) {
+                news.push(format!("{} {:?} {text}", tree.window_id, tree.title));
+            }
+            now.insert(tree.window_id.clone(), lines);
+        }
+        let news = if news.is_empty() { "nothing visible in the trees".to_string() } else { news.join("\n") };
+        answer.insert("changes".into(), json!(news));
+
+        if let Some(shown) = guard.as_deref_mut() {
+            *shown = Shown { rev, windows, trees: now };
+        }
+        drop(guard);
+        if let Some(request) = self.pending_portal().await {
+            answer.insert("portal_request".into(), request);
+        }
+    }
+
+    async fn pending_portal(&self) -> Option<Value> {
+        let now = ClientMessage::WaitFor { condition: WaitCondition::PortalRequest, timeout_ms: 0 };
+        match self.client.call(now).await {
+            Ok((ServerResponse::WaitResult { matched: true, event: Some(event) }, _)) => {
+                matches!(event, ServerEvent::PortalRequest { .. }).then(|| json!(event))
+            }
+            _ => None,
+        }
+    }
+}
+
+fn describe(w: &WindowInfo) -> Value {
+    let mut about = json!({ "window_id": w.window_id, "title": w.title, "app_id": w.app_id });
+    if let Some(parent) = &w.parent_window_id {
+        about["dialog_of"] = json!(parent);
+    }
+    if w.privacy_locked {
+        about["privacy_locked"] = json!(true);
+    }
+    about
+}
+
+fn lines_of(compact: &str) -> Vec<String> {
+    compact.lines().filter(|l| !l.starts_with('#')).map(String::from).collect()
+}
+
+fn ref_of(line: &str) -> &str {
+    line.trim_start().strip_prefix('[').and_then(|l| l.split(']').next()).unwrap_or("")
+}
+
+fn role(line: &str) -> &str {
+    line.trim_start().split(' ').nth(1).unwrap_or("")
+}
+
+/// The elements a line describes: itself, and for a menu the entries it lists.
+fn elements(line: &str) -> Vec<String> {
+    let Some((menu, items)) = menu_items(line) else {
+        return vec![line.to_string()];
+    };
+    let mut all = vec![menu.to_string()];
+    for item in items.split(" [r") {
+        let item = item.strip_prefix("[r").unwrap_or(item);
+        if let Some((number, rest)) = item.split_once("] ") {
+            all.push(format!("[r{number}] menu_item {rest}"));
+        }
+    }
+    all
+}
+
+fn menu_items(line: &str) -> Option<(&str, &str)> {
+    (role(line) == "menu").then(|| line.split_once(" items: "))?
+}
+
+/// What to tell about a window: the whole tree if it is new or mostly different, otherwise
+/// the lines that are new or changed and the refs that are gone.
+fn difference(before: Option<&Vec<String>>, now: &[String]) -> Option<String> {
+    let Some(before) = before else {
+        return Some(format!("(whole tree)\n{}", now.join("\n")));
+    };
+    let old: BTreeMap<&str, &str> = before.iter().map(|l| (ref_of(l), l.trim())).collect();
+    let is_news = |line: &&String| match old.get(ref_of(line)) {
+        // Entries of closed menus change all the time ("Undo: Input").
+        Some(was) => *was != line.trim() && !(menu_items(line).is_some() && menu_items(was).is_some()),
+        None => true,
+    };
+    let new: Vec<&String> = now.iter().filter(is_news).collect();
+    let listed: Vec<String> = now.iter().flat_map(|l| elements(l)).collect();
+    let refs: std::collections::BTreeSet<&str> = listed.iter().map(|l| ref_of(l)).collect();
+    let gone: Vec<&str> = before.iter().map(|l| ref_of(l)).filter(|r| !refs.contains(r)).collect();
+    if new.is_empty() && gone.is_empty() {
+        return None;
+    }
+    if new.len() * 10 > now.len() * 6 {
+        return Some(format!("(whole tree)\n{}", now.join("\n")));
+    }
+    let mut text = String::from("(new or changed lines)");
+    for line in new {
+        text.push('\n');
+        text.push_str(line);
+    }
+    if !gone.is_empty() {
+        text.push_str(&format!("\ngone: {}", gone.join(" ")));
+    }
+    Some(text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn lines(text: &str) -> Vec<String> {
+        text.lines().map(String::from).collect()
+    }
+
+    #[test]
+    fn only_news_is_reported() {
+        let before = lines("[r1] frame\n  [r2] entry \"Name\" value=\"a\"\n  [r3] button \"Save\"\n  [r4] label \"x\"");
+        assert_eq!(difference(Some(&before), &before), None);
+        let nested = lines("[r1] frame\n    [r2] entry \"Name\" value=\"a\"\n    [r3] button \"Save\"\n    [r4] label \"x\"");
+        assert_eq!(difference(Some(&before), &nested), None, "indentation alone is no news");
+        let after = lines("[r1] frame\n  [r2] entry \"Name\" value=\"b\"\n  [r3] button \"Save\"");
+        assert_eq!(
+            difference(Some(&before), &after).unwrap(),
+            "(new or changed lines)\n  [r2] entry \"Name\" value=\"b\"\ngone: r4"
+        );
+        let menu = lines("[r1] menu \"Edit\" items: [r2] \"Undo\" [r3] \"More\" submenu");
+        let undo = lines("[r1] menu \"Edit\" items: [r2] \"Undo: Input\" [r3] \"More\" submenu");
+        assert_eq!(difference(Some(&menu), &undo), None);
+        assert!(difference(None, &after).unwrap().starts_with("(whole tree)\n[r1]"));
+    }
+
+    #[tokio::test]
+    async fn elements_are_found_by_name() {
+        let session = Session::remembering(WayagentClient::new("/nonexistent"));
+        let tree = "[r1] label \"Save\"\n[r2] button \"Save\"\n[r3] button \"Open\"\n[r4] button \"Open\"\n\
+                    [r5] menu \"File\" items: [r6] \"Save As...\" [r8] \"Recent\" submenu";
+        session.shown.as_ref().unwrap().lock().await.trees.insert("w1".into(), lines(tree));
+        assert_eq!(session.ref_named("w1", "save").await.unwrap(), "r2");
+        assert_eq!(session.ref_named("w1", "Save As...").await.unwrap(), "r6");
+        assert_eq!(session.ref_named("w1", "Recent").await.unwrap(), "r8");
+        assert_eq!(session.ref_named("w1", "[r7]").await.unwrap(), "r7");
+        assert!(session.ref_named("w1", "Open").await.unwrap_err().to_string().contains("r4"));
+        assert!(session.ref_named("w1", "Quit").await.is_err());
+    }
+}

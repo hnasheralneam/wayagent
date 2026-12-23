@@ -1353,6 +1353,27 @@ impl Batch<'_> {
                     self.let_click_land().await?;
                     self.pending.push((key, true));
                 }
+                Action::DragRef { from_ref, to_ref, button } => {
+                    self.let_layout_land(&from_ref).await?;
+                    let a11y = self.ready_for_semantic_action().await?;
+                    let mut ends = [(0, 0); 2];
+                    // The target first: finding an element may scroll the page to it.
+                    for (end, ref_id) in ends.iter_mut().zip([&to_ref, &from_ref]) {
+                        let bbox = a11y.ref_bbox(self.window_id, ref_id).await.ok_or_else(|| {
+                            WireError::new(
+                                ErrorCode::ErrRefNotFound,
+                                format!("{ref_id} not found, or it has no position on screen"),
+                            )
+                        })?;
+                        *end = bbox.center();
+                    }
+                    let [_, (x1, y1)] = ends;
+                    let target = a11y.position(self.window_id, &to_ref).await;
+                    let (x2, y2) = target.map_or(ends[0], |bbox| bbox.center());
+                    self.pending.push((Action::Drag { x1, y1, x2, y2, button }, true));
+                    self.flush().await?;
+                    tokio::time::sleep(crate::input::DRAG_TIME).await;
+                }
                 drag @ Action::Drag { .. } => {
                     self.pending.push((drag, true));
                     self.flush().await?;

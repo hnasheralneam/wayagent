@@ -4,7 +4,7 @@
     "difficulty": "1 - Simple",
     "output_file": "/tmp/ab-t1.txt",
     "expected_exact": "initial-content",
-    "prompt_wayagent": "Using ONLY the wayagent MCP tools: launch `/home/sysadmin/wayagent/tests/fixtures/gtk4-fixture/target/debug/gtk4-fixture`, call `desktop_state` to find the 'Save' button ref, click it with `desktop_act` (`click_ref`), call `desktop_wait` for `portal_request`, and call `desktop_portal_respond` with path `{out}`. Reply DONE when finished.",
+    "prompt_wayagent": "Using ONLY the wayagent MCP tools: launch `/home/sysadmin/wayagent/tests/fixtures/gtk4-fixture/target/debug/gtk4-fixture` and click the 'Save' button. When a portal_request arrives, answer it with `{out}`. Reply DONE when finished.",
     "prompt_regular": "Using ONLY the regular desktop computer-use MCP tools: launch `/home/sysadmin/wayagent/tests/fixtures/gtk4-fixture/target/debug/gtk4-fixture`, take a screenshot (`computer_screenshot`), visually locate and click the 'Save' button (`computer_click`), then in the GTK Save File dialog save the file to exact path `{out}` (tip: press `ctrl+l` in the Save dialog to focus the path bar, type `{out}`, and press `Return`). Reply DONE when finished."
   },
   {
@@ -12,7 +12,7 @@
     "difficulty": "2 - Easy-Medium",
     "output_file": "/tmp/ab-t2.txt",
     "expected_exact": "WayAgent-Bench-42",
-    "prompt_wayagent": "Using ONLY the wayagent MCP tools: launch `/home/sysadmin/wayagent/tests/fixtures/gtk4-fixture/target/debug/gtk4-fixture`, call `desktop_state`, replace the text in the 'Document' field with `WayAgent-Bench-42` using `type_text` with `replace: true` and the Document `ref_id`, click the 'Save' button (`click_ref`), wait for `portal_request`, and respond with `{out}`. Reply DONE when finished.",
+    "prompt_wayagent": "Using ONLY the wayagent MCP tools: launch `/home/sysadmin/wayagent/tests/fixtures/gtk4-fixture/target/debug/gtk4-fixture`, replace the text in the 'Document' field with `WayAgent-Bench-42` and click 'Save'. When a portal_request arrives, answer it with `{out}`. Reply DONE when finished.",
     "prompt_regular": "Using ONLY the regular desktop computer-use MCP tools: launch `/home/sysadmin/wayagent/tests/fixtures/gtk4-fixture/target/debug/gtk4-fixture`, take a screenshot, click the text entry box containing 'initial-content', select all (`ctrl+a`), delete (`BackSpace`), type `WayAgent-Bench-42`, click 'Save', and save the file in the dialog to `{out}` (tip: press `ctrl+l`, type `{out}`, press `Return`). Reply DONE when finished."
   },
   {
@@ -24,7 +24,7 @@
       "priority": "High",
       "token": "ALPHA-99"
     },
-    "prompt_wayagent": "Using ONLY the wayagent MCP tools: launch `python3 /home/sysadmin/wayagent/benchmarks/bench_app.py --mode form`. Call `desktop_state` with `include_bboxes: true`. Switch to the 'Config' tab (click its ref or bbox center), call `desktop_state` again, enable 'Strict Mode', select 'High' priority, type `ALPHA-99` into the 'Token' field (`replace: true`), click 'Export', wait for `portal_request`, and respond with `{out}`. Reply DONE when finished.",
+    "prompt_wayagent": "Using ONLY the wayagent MCP tools: launch `python3 /home/sysadmin/wayagent/benchmarks/bench_app.py --mode form`. Switch to the 'Config' tab, enable the 'Strict Mode' checkbox, select the 'High' radio option, type `ALPHA-99` into the 'Token' field and click 'Export'. When a portal_request arrives, answer it with `{out}`. Reply DONE when finished.",
     "prompt_regular": "Using ONLY the regular desktop computer-use MCP tools: launch `python3 /home/sysadmin/wayagent/benchmarks/bench_app.py --mode form`. Take screenshots as needed to click the 'Config' tab, enable the 'Strict Mode' checkbox, select the 'High' radio option, click the Token text box and type `ALPHA-99`, click 'Export', and save the file in the dialog to `{out}` (`ctrl+l`, type `{out}`, `Return`). Reply DONE when finished."
   },
   {
@@ -32,7 +32,7 @@
     "difficulty": "4 - Hard (Vision Grid)",
     "output_file": "/tmp/ab-t4.txt",
     "expected_exact": "HIT:GREEN",
-    "prompt_wayagent": "Using ONLY the wayagent MCP tools: launch `python3 /home/sysadmin/wayagent/benchmarks/bench_app.py --mode canvas --out {out}`. Call `desktop_state`, then call `desktop_snapshot` with `mode: \"grid\"` (64px coordinate grid A1..T11) to locate the GREEN rectangle among Red, Green, and Blue, and click inside the GREEN rectangle using `click_pos`. Reply DONE when finished.",
+    "prompt_wayagent": "Using ONLY the wayagent MCP tools: launch `python3 /home/sysadmin/wayagent/benchmarks/bench_app.py --mode canvas --out {out}`. Take a snapshot to locate the GREEN rectangle among Red, Green, and Blue, and click inside the GREEN rectangle using `click_pos`. Reply DONE when finished.",
     "prompt_regular": "Using ONLY the regular desktop computer-use MCP tools: launch `python3 /home/sysadmin/wayagent/benchmarks/bench_app.py --mode canvas --out {out}`. Wait 1000ms, take a screenshot (`computer_screenshot`) to locate the GREEN rectangle among Red, Green, and Blue on the 1280x720 screen, and click inside the GREEN rectangle using `computer_click`. Reply DONE when finished."
   },
   {
@@ -40,7 +40,7 @@
     "difficulty": "5 - Very Difficult",
     "output_file": "/tmp/ab-t5.txt",
     "expected_exact": "RECOVERED-OK:7492",
-    "prompt_wayagent": "Using ONLY the wayagent MCP tools: launch `python3 /home/sysadmin/wayagent/benchmarks/bench_app.py --mode chaos`. Click 'Start Check' — this opens a second modal window ('Security Check') and increments `state_rev`. Call `desktop_state` to inspect the new modal window, enter `7492` into 'Security Code' (`replace: true`), and click 'Confirm'. Back in the main window, call `desktop_state` for the fresh `state_rev`, enter `RECOVERED-OK` into 'Result' (`replace: true`), click 'Submit & Save', wait for `portal_request`, and respond with `{out}`. Reply DONE when finished.",
+    "prompt_wayagent": "Using ONLY the wayagent MCP tools: launch `python3 /home/sysadmin/wayagent/benchmarks/bench_app.py --mode chaos`. Click 'Start Check', then in the 'Security Check' popup window enter `7492` as Security Code and click 'Confirm'. Back in the main window, enter `RECOVERED-OK` into 'Result' and click 'Submit & Save'. When a portal_request arrives, answer it with `{out}`. Reply DONE when finished.",
     "prompt_regular": "Using ONLY the regular desktop computer-use MCP tools: launch `python3 /home/sysadmin/wayagent/benchmarks/bench_app.py --mode chaos`. Take screenshots to click 'Start Check', then in the 'Security Check' popup window click the Security Code input, type `7492`, and click 'Confirm'. Back in the main window, click the Result input, type `RECOVERED-OK`, click 'Submit & Save', and save to `{out}` (`ctrl+l`, type `{out}`, `Return`). Reply DONE when finished."
   },
   {
@@ -53,7 +53,7 @@
       "audit_code": "AUD-8841",
       "signed_off": true
     },
-    "prompt_wayagent": "Using ONLY the wayagent MCP tools: launch `python3 /home/sysadmin/wayagent/benchmarks/bench_app.py --mode audit`. Call `desktop_state` with `include_bboxes: true`. On the 'Ledger' tab, count ONLY the `[APPROVED]` items and sum their dollar amounts. Switch to the 'Reconcile' tab, click 'Generate Audit Code', call `desktop_state` to read the newly revealed audit code, then fill 'Approved Count', 'Approved Total', and 'Reference Code' (`replace: true`), check 'Manager Sign-Off', click 'Export Audit', wait for `portal_request`, and respond with `{out}`. Reply DONE when finished.",
+    "prompt_wayagent": "Using ONLY the wayagent MCP tools: launch `python3 /home/sysadmin/wayagent/benchmarks/bench_app.py --mode audit`. On the 'Ledger' tab, count ONLY the `[APPROVED]` items and sum their dollar amounts. Switch to the 'Reconcile' tab, click 'Generate Audit Code', read the generated code, fill in Approved Count, Approved Total, and Reference Code, check 'Manager Sign-Off' and click 'Export Audit'. When a portal_request arrives, answer it with `{out}`. Reply DONE when finished.",
     "prompt_regular": "Using ONLY the regular desktop computer-use MCP tools: launch `python3 /home/sysadmin/wayagent/benchmarks/bench_app.py --mode audit`. Take screenshots to read the 'Ledger' tab, count ONLY the `[APPROVED]` items and sum their dollar amounts. Switch to the 'Reconcile' tab, click 'Generate Audit Code', take a screenshot to read the generated code, fill in Approved Count, Approved Total, and Reference Code, check 'Manager Sign-Off', click 'Export Audit', and save to `{out}` (`ctrl+l`, type `{out}`, `Return`). Reply DONE when finished."
   },
   {
@@ -66,7 +66,7 @@
       "region": "us-east",
       "tls": true
     },
-    "prompt_wayagent": "Using ONLY the wayagent MCP tools: launch `python3 /home/sysadmin/wayagent/benchmarks/bench_app.py --mode deploy`. Call `desktop_state` and click 'Validate & Deploy'. A 'Validation Failed' modal will appear describing the exact rules. Call `desktop_state` to read the error rules, click 'Dismiss', then update the form fields with `replace: true` to satisfy every rule (use port `8443` if a higher port is required, and keep Region as `us-east`), click 'Validate & Deploy' again, wait for `portal_request`, and respond with `{out}`. Reply DONE when finished.",
+    "prompt_wayagent": "Using ONLY the wayagent MCP tools: launch `python3 /home/sysadmin/wayagent/benchmarks/bench_app.py --mode deploy`. Click 'Validate & Deploy'. Read the 'Validation Failed' popup, click 'Dismiss', then edit the form fields to satisfy every rule (use port `8443` if a higher port is required, keep Region `us-east`) and click 'Validate & Deploy' again. When a portal_request arrives, answer it with `{out}`. Reply DONE when finished.",
     "prompt_regular": "Using ONLY the regular desktop computer-use MCP tools: launch `python3 /home/sysadmin/wayagent/benchmarks/bench_app.py --mode deploy`. Take screenshots and click 'Validate & Deploy'. Read the 'Validation Failed' popup, click 'Dismiss', then edit the form fields to satisfy every rule (use port `8443` if a higher port is required, keep Region `us-east`), click 'Validate & Deploy' again, and save to `{out}` (`ctrl+l`, type `{out}`, `Return`). Reply DONE when finished."
   },
   {
@@ -74,7 +74,7 @@
     "difficulty": "8 - Extreme (Chained Modals)",
     "output_file": "/tmp/ab-t8.txt",
     "expected_exact": "CHAIN-77X:1294:SLA_OK",
-    "prompt_wayagent": "Using ONLY the wayagent MCP tools: launch `python3 /home/sysadmin/wayagent/benchmarks/bench_app.py --mode chain`. Complete the 3-stage workflow: (1) Click 'Unlock Stage 1', read the 'Identity Check' modal, enter the reversed code into 'Reversed Code' (`replace: true`), and click 'Approve'. (2) Click 'Unlock Stage 2', check 'Acknowledge SLA' in the 'Quota Override' modal, and click 'Grant Override'. (3) Call `desktop_state` to read the revealed Final Token from the status label, enter it into 'Final Token' (`replace: true`), click 'Finalize', wait for `portal_request`, and respond with `{out}`. Reply DONE when finished.",
+    "prompt_wayagent": "Using ONLY the wayagent MCP tools: launch `python3 /home/sysadmin/wayagent/benchmarks/bench_app.py --mode chain`. Complete the 3-stage workflow: (1) Click 'Unlock Stage 1', read the 'Identity Check' modal, enter the reversed code, click 'Approve'. (2) Click 'Unlock Stage 2', check 'Acknowledge SLA', click 'Grant Override'. (3) Read the revealed Final Token from the status label, enter it into 'Final Token' and click 'Finalize'. When a portal_request arrives, answer it with `{out}`. Reply DONE when finished.",
     "prompt_regular": "Using ONLY the regular desktop computer-use MCP tools: launch `python3 /home/sysadmin/wayagent/benchmarks/bench_app.py --mode chain`. Complete the 3-stage workflow using screenshots: (1) Click 'Unlock Stage 1', read the 'Identity Check' modal, enter the reversed code, click 'Approve'. (2) Click 'Unlock Stage 2', check 'Acknowledge SLA', click 'Grant Override'. (3) Read the revealed Final Token from the status label, enter it into 'Final Token', click 'Finalize', and save to `{out}` (`ctrl+l`, type `{out}`, `Return`). Reply DONE when finished."
   }
 ]

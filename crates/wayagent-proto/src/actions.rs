@@ -120,6 +120,13 @@ pub enum Action {
         #[serde(default)]
         button: MouseButton,
     },
+    /// Drag one element onto another.
+    DragRef {
+        from_ref: String,
+        to_ref: String,
+        #[serde(default)]
+        button: MouseButton,
+    },
     TypeText {
         #[serde(default)]
         ref_id: Option<String>,

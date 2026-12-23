@@ -225,7 +225,7 @@ def run_single(
     rt_dir = "/home/wayagent/rt" if run_mode == "podman" else f"/tmp/{run_id}"
     ext = Path(task["output_file"]).suffix
     out_file = f"/tmp/{run_id}-out{ext}"
-    prompt_key = "prompt_wayagent" if backend == "wayagent" else "prompt_regular"
+    prompt_key = "prompt_" + backend
     prompt = task[prompt_key].format(out=out_file)
 
     cleanup_pids = []
@@ -282,18 +282,27 @@ def run_single(
                     timeout=30,
                 )
                 start_res.check_returncode()
-                exec_fn(
-                    f"nohup Xvfb {display} -screen 0 1280x720x24 -nolisten tcp >/tmp/xvfb.log 2>&1 </dev/null & "
-                    f"sleep 0.4; "
-                    f"nohup env DISPLAY={display} openbox >/tmp/ob.log 2>&1 </dev/null & "
-                    f"sleep 0.4"
-                ).check_returncode()
-                mcp_cmd = [
-                    "podman", "exec", "-i", container_name,
-                    "python3", "/home/sysadmin/wayagent/benchmarks/regular_desktop_mcp.py",
-                    "--display", display,
-                ]
-                mcp_name = "computer"
+                if backend == "playwright":
+                    mcp_cmd = [
+                        "podman", "exec", "-i", container_name,
+                        "playwright-mcp", "--headless", "--isolated", "--no-sandbox",
+                        "--executable-path", "/usr/bin/chromium", "--viewport-size", "1280x720",
+                        "--allow-unrestricted-file-access",
+                    ]
+                    mcp_name = "browser"
+                else:
+                    exec_fn(
+                        f"nohup Xvfb {display} -screen 0 1280x720x24 -nolisten tcp >/tmp/xvfb.log 2>&1 </dev/null & "
+                        f"sleep 0.4; "
+                        f"nohup env DISPLAY={display} openbox >/tmp/ob.log 2>&1 </dev/null & "
+                        f"sleep 0.4"
+                    ).check_returncode()
+                    mcp_cmd = [
+                        "podman", "exec", "-i", container_name,
+                        "python3", "/home/sysadmin/wayagent/benchmarks/regular_desktop_mcp.py",
+                        "--display", display,
+                    ]
+                    mcp_name = "computer"
         elif backend == "wayagent":
             sock_path = f"{rt_dir}/wayagent.sock"
             start_cmd = (
