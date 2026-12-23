@@ -86,7 +86,7 @@ pub fn tool_definitions() -> Value {
         },
         {
             "name": "desktop_act",
-            "description": "Do one or more things in a window, in order, and return what changed: new or changed lines of the element trees, opened or closed windows, and a waiting file dialog as portal_request. The answer comes when the application has reacted and shows the current contents, so do not add waits, and there is no need to check with desktop_state or desktop_snapshot; if the tree shows nothing, a picture is attached. Put everything you can already foresee in one call. Example: {\"actions\": [{\"op\": \"type_text\", \"ref_id\": \"r4\", \"text\": \"Ada\", \"replace\": true}, {\"op\": \"click_ref\", \"ref_id\": \"r7\"}]}\nOps: click_ref (ref_id) | type_text (text; ref_id, replace, submit = press Return after) | press_key (keysym) | drag_ref (from_ref, to_ref) | click_pos (x, y or cell) | drag (x1, y1, x2, y2) | scroll (x, y, dx, dy)",
+            "description": "Do one or more things in a window, in order, and return what changed: new or changed lines of the element trees, opened or closed windows, and a waiting file dialog as portal_request. The answer comes when the application has reacted and shows the current contents, so do not add waits, and there is no need to check with desktop_state or desktop_snapshot; if the tree shows nothing, a picture is attached. Put everything you can already foresee in one call. Example: {\"actions\": [{\"op\": \"type_text\", \"ref_id\": \"r4\", \"text\": \"Ada\", \"replace\": true}, {\"op\": \"click_ref\", \"ref_id\": \"r7\"}]}\nOps: click_ref (ref_id) | type_text (text; ref_id, replace, submit = press Return after) | press_key (keysym) | drag_ref (from_ref, to_ref) | click_pos (x, y) | drag (x1, y1, x2, y2) | scroll (x, y, dx, dy)",
             "inputSchema": {
                 "type": "object",
                 "required": ["actions"],
@@ -109,7 +109,6 @@ pub fn tool_definitions() -> Value {
                                 "to_ref": { "type": "string" },
                                 "x": { "type": "integer", "description": "Pixels in the window, the same as in a snapshot." },
                                 "y": { "type": "integer" },
-                                "cell": { "type": "string", "description": "For click_pos: a cell of a grid snapshot, e.g. \"N7\", instead of x and y." },
                                 "x1": { "type": "integer" },
                                 "y1": { "type": "integer" },
                                 "x2": { "type": "integer" },
@@ -137,12 +136,12 @@ pub fn tool_definitions() -> Value {
         },
         {
             "name": "desktop_snapshot",
-            "description": "Take a picture of a window, for content that is missing from the tree (canvases, images, maps). Pixels in the picture are the x and y of click_pos and drag. Modes: full, grid (with cells labelled A1 to T11, to use as click_pos cell), dirty (only what was last redrawn).",
+            "description": "Take a picture of a window, for content that is missing from the tree (canvases, images, maps). Pixels in the picture are the x and y of click_pos and drag. A canvas has its place in the tree as bbox=x,y,width,height.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "window_id": window,
-                    "mode": { "type": "string", "enum": ["full", "grid", "dirty"], "default": "full" }
+                    "mode": { "type": "string", "enum": ["full", "dirty"], "default": "full", "description": "dirty: only what was last redrawn." }
                 }
             }
         },

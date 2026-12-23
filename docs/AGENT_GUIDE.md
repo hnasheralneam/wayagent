@@ -15,7 +15,7 @@ This page is written **specifically for LLM agents** interacting with Linux desk
 | `desktop_state(window_id?, include_bboxes?)` | All windows and full trees. Needed only when you lost track, or for positions. | 0 |
 | `desktop_wait(condition, timeout_ms)` | Block cleanly until `portal_request`, `settled`, `window_opened`, `tree_changed`, or `human_takeover_completed`. | 0 |
 | `desktop_portal_respond(request_id, paths[] \| cancel)` | Satisfy an intercepted File Open/Save or OpenURI dialog directly without any file-picker UI. | 0 |
-| `desktop_snapshot(window_id, mode)` | Visual fallback (`"dirty"`, `"full"`, or `"grid"` with 64 px `A1`–`T11` Set-of-Mark overlay). Use **only** when the semantic tree is insufficient. | High |
+| `desktop_snapshot(window_id, mode)` | Visual fallback (`"full"`, `"dirty"`, or `"grid"` with 64 px `A1`–`T11` labels for models that cannot tell pixel positions). Use **only** when the semantic tree is insufficient. | High |
 | `desktop_request_human(window_id, reason, timeout_s)` | Activate the credential-blind privacy curtain and return a one-time takeover URL for MFA/login/CAPTCHA. | 0 |
 
 ---
@@ -165,13 +165,10 @@ Some icon views list no files. Switch to the list view (`press_key ctrl+2` in Th
 ### `children_not_listed=N`
 - The element has too many children to list, or is a submenu of a closed menu (open the menu to list it). A spreadsheet shows the filled cells that are on screen as `value="A1=15 B1=27 C1=42"`. Use the keyboard (type, `Tab`, `Return`, arrows) or a snapshot with `click_pos`.
 
-### Pure Canvas / Zero-Accessibility Apps (`a11y_node_count < 3`)
-- If `desktop_state` returns `< 3` nodes (OpenGL, Vulkan, games, raw `GtkDrawingArea`), call:
-  ```json
-  desktop_snapshot({ "window_id": "w1", "mode": "grid" })
-  ```
-- The returned PNG has a high-contrast **64 px coordinate grid** (`A`–`T` columns, `1`–`11` rows on `1280x720`).
-- Click with `{ "op": "click_pos", "cell": "N7" }`, or with the pixels of the picture.
+### Canvases
+- A canvas is listed with its place: `[r93] drawing_area bbox=54,130,773,570` (x, y, width, height). `drag` and `click_pos` take the same pixels as a picture from `desktop_snapshot`.
+- A window with nothing to operate in its tree (OpenGL, games, raw drawing areas) comes with a picture when it opens, and again when a click or drag by position changed nothing in the tree.
+- For models that cannot tell pixel positions there is `"mode": "grid"`: the picture carries 64 px cells (`A`–`T`, `1`–`11`), and `{ "op": "click_pos", "cell": "N7" }` clicks one.
 
 ### `ERR_PRIVACY_CURTAIN` / `ERR_HUMAN_CONTROL_ACTIVE`
 - **What happened**: A human takeover session is active on that surface. The agent cannot read pixels, read AT-SPI2 trees, read clipboard, or inject input until the human releases control.

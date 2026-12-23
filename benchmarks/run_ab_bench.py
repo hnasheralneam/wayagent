@@ -76,6 +76,7 @@ REFERENCE_TOKENS_PER_S = 100
 # Real-time backstop for a stalled endpoint or tool: a route that sustains 10 tokens/s
 # never reaches it before the standard limit.
 WALL_FACTOR = 10
+FIRST_ANSWER_S = 120
 
 
 def step_cost(ev: dict) -> tuple[float, int]:
@@ -111,6 +112,9 @@ def run_agent(cmd: list[str], cwd: str, limit_s: float) -> tuple[str, int | None
 
     timer = threading.Timer(limit_s * WALL_FACTOR, wall)
     timer.start()
+    # An endpoint can lose a request; the run then waits for ever.
+    first_answer = threading.Timer(FIRST_ANSWER_S, wall)
+    first_answer.start()
     lines, desktop, generated = [], 0.0, 0
     try:
         for line in proc.stdout:
@@ -123,6 +127,8 @@ def run_agent(cmd: list[str], cwd: str, limit_s: float) -> tuple[str, int | None
                 continue
             d, g = step_cost(ev)
             desktop, generated = desktop + d, generated + g
+            if ev.get("type") == "step_finish":
+                first_answer.cancel()
             if ev.get("type") == "step_finish" and standard_seconds(desktop, generated) > limit_s:
                 stopped.append("limit")
                 proc.kill()
@@ -130,6 +136,7 @@ def run_agent(cmd: list[str], cwd: str, limit_s: float) -> tuple[str, int | None
         returncode = proc.wait()
     finally:
         timer.cancel()
+        first_answer.cancel()
         if proc.poll() is None:
             proc.kill()
             proc.wait()

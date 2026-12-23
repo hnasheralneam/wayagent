@@ -699,7 +699,7 @@ impl A11yBridge {
         let name = own_text.unwrap_or(name);
 
         let bbox = if interfaces.contains(Interface::Component)
-            && (include_bboxes || !actions.is_empty() || value_len.is_some())
+            && (include_bboxes || !actions.is_empty() || value_len.is_some() || is_canvas(role))
         {
             self.extents(id).await
         } else {
@@ -1429,7 +1429,7 @@ fn build_tree(
                 value: node.value.take(),
                 // Refs keep the reported box: without the panels' boxes there is no correction,
                 // and the tree hash must not depend on whether boxes were requested.
-                bbox: node.bbox.filter(|_| include_bboxes).map(|b| Rect {
+                bbox: node.bbox.filter(|b| include_bboxes || (is_canvas(node.role) && b.width > 150 && b.height > 150)).map(|b| Rect {
                     x: b.x - offsets[index].0,
                     y: b.y - offsets[index].1,
                     ..b
@@ -1457,6 +1457,11 @@ fn is_hidden_child(node: &RawNode, parent: &RawNode) -> bool {
         && !node.scrolls
         && !matches!(node.role, Role::Menu | Role::MenuItem | Role::PageTab)
         && !matches!(parent.role, Role::Menu | Role::MenuBar | Role::ComboBox)
+}
+
+/// What it shows is not in the tree, so agents need to know where it is.
+fn is_canvas(role: Role) -> bool {
+    matches!(role, Role::DrawingArea | Role::Canvas)
 }
 
 fn is_control(role: Role) -> bool {

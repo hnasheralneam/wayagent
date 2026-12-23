@@ -14,6 +14,8 @@ use crate::client::WayagentClient;
 const ANSWER_DELAY: Duration = Duration::from_millis(120);
 /// With more, only their number is worth telling.
 const MAX_GONE_LISTED: usize = 12;
+/// How long the application may take to open the next window after closing its last one.
+const SUCCESSOR_LIMIT: Duration = Duration::from_secs(4);
 /// Looks at the desktop until two agree; a page that keeps moving is shown as it is.
 const MAX_LOOKS: usize = 5;
 
@@ -149,6 +151,11 @@ impl Session {
         }
         let deadline = tokio::time::Instant::now() + pace.patience;
         let known = self.last_rev().await;
+        let started = tokio::time::Instant::now();
+        let had_windows = match &self.shown {
+            Some(shown) => !shown.lock().await.windows.is_empty(),
+            None => false,
+        };
         let mut latest = None;
         let mut looks = 0;
         while looks < MAX_LOOKS {
@@ -161,6 +168,10 @@ impl Session {
             };
             let same = matches!(&latest, Some((rev, _, _)) if *rev == state_rev);
             latest = Some((state_rev, windows, trees));
+            // A start window can close before the main one opens.
+            if had_windows && latest.as_ref().is_some_and(|(_, w, _)| w.is_empty()) && started.elapsed() < SUCCESSOR_LIMIT {
+                continue;
+            }
             if known == Some(state_rev) && tokio::time::Instant::now() < deadline {
                 continue;
             }
