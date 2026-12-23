@@ -107,7 +107,7 @@ pub fn execute_action(
             );
             Ok(())
         }
-        Action::ClickRef { .. } | Action::DragRef { .. } => {
+        Action::ClickRef { .. } | Action::DoubleClick { .. } | Action::DragRef { .. } => {
             // Refs are resolved in IPC layer via wayagent-a11y before reaching here,
             // or falls back to ClickPos when bbox is known.
             Err(WireError::new(

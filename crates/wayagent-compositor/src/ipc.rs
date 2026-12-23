@@ -1353,6 +1353,23 @@ impl Batch<'_> {
                     self.let_click_land().await?;
                     self.pending.push((key, true));
                 }
+                Action::DoubleClick { ref_id, mut x, mut y } => {
+                    if let Some(ref_id) = ref_id {
+                        self.let_layout_land(&ref_id).await?;
+                        let a11y = self.ready_for_semantic_action().await?;
+                        let bbox = a11y.ref_bbox(self.window_id, &ref_id).await.ok_or_else(|| {
+                            WireError::new(
+                                ErrorCode::ErrRefNotFound,
+                                format!("{ref_id} not found, or it has no position on screen"),
+                            )
+                        })?;
+                        (x, y) = bbox.center();
+                    }
+                    self.flush().await?;
+                    let click = Action::ClickPos { x, y, button: wayagent_proto::MouseButton::Left };
+                    self.pending.push((click.clone(), false));
+                    self.pending.push((click, true));
+                }
                 Action::DragRef { from_ref, to_ref, button } => {
                     self.let_layout_land(&from_ref).await?;
                     let a11y = self.ready_for_semantic_action().await?;

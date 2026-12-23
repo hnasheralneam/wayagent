@@ -3,7 +3,7 @@ import http.server
 import sys
 from pathlib import Path
 
-HTML = (Path(__file__).parent / "site.html").read_bytes()
+HTML = (Path(__file__).parent / (sys.argv[2] if len(sys.argv) > 2 else "site.html")).read_bytes()
 
 
 class Site(http.server.BaseHTTPRequestHandler):

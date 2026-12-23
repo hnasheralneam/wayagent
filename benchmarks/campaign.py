@@ -13,6 +13,7 @@ from pathlib import Path
 from xml.etree import ElementTree as ET
 
 import everyday
+from everyday import heldout
 from advanced import cases
 from run_ab_bench import run_single, ssh_run
 
@@ -183,7 +184,7 @@ def main():
     parser.add_argument("--log", type=Path, default=LOG)
     parser.add_argument("--limit", type=int, default=0)
     parser.add_argument("--models", nargs="+", default=None)
-    parser.add_argument("--suite", choices=("core", "everyday"), default="core")
+    parser.add_argument("--suite", choices=("core", "everyday", "heldout"), default="core")
     parser.add_argument("--tasks", nargs="+", default=None)
     parser.add_argument(
         "--limit-scale",
@@ -201,7 +202,8 @@ def main():
     parser.add_argument("--report", action="store_true", help="rebuild the public results afterwards")
     args = parser.parse_args()
 
-    items = tasks() if args.suite == "core" else list(everyday.tasks())
+    items = {"core": tasks, "everyday": everyday.tasks, "heldout": heldout.tasks}[args.suite]()
+    items = list(items)
     routes = json.loads((ROOT / "routes.json").read_text())
     if args.models:
         routes = {m: v for m, v in routes.items() if m in args.models}
@@ -238,14 +240,14 @@ def main():
         version = hashlib.sha256(
             check.stdout.encode()
             + (ROOT / "tasks_ab.json").read_bytes()
-            + (everyday.fingerprint() if args.suite == "everyday" else b"")
+            + (everyday.fingerprint() if args.suite != "core" else b"")
         ).hexdigest()[:16]
         if any(r["version"] != version for r in old):
             raise RuntimeError("Archive previous campaign before changing fixtures")
 
         def execute(job):
             t, meta = job
-            limit = (240 if t["category"] in ("Long horizon", "Everyday") else 90) * args.limit_scale
+            limit = (240 if t["category"] in ("Long horizon", "Everyday", "Held out") else 90) * args.limit_scale
             print(meta, flush=True)
             try:
                 row = run_single(

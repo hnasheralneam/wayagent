@@ -65,6 +65,12 @@ The entries of a menu bar are listed behind their menu (`[r17] menu "File" items
 
 An option of a closed dropdown opens the list first. If that changes the window you get `ERR_STALE_STATE` or `ERR_INVALID_ACTION`: read the state again and click the option in the open list.
 
+### Double Click
+```json
+{ "op": "double_click", "ref_id": "r5" }
+```
+Opens files and folders, edits cells. `x` and `y` instead of `ref_id` for canvases.
+
 ### Type or Replace Text
 ```json
 { "op": "type_text", "ref_id": "r2", "text": "WayAgent-Bench-42", "replace": true, "submit": false }

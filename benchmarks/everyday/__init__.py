@@ -14,9 +14,9 @@ FIREFOX = "firefox-esr"
 EPIPHANY = "epiphany-browser --private-instance"
 
 
-def web(browser, page, goal, expected):
+def web(browser, page, goal, expected, setup=SITE):
     return dict(
-        setup=SITE,
+        setup=setup,
         url=f"http://127.0.0.1:8080/{page}",
         browser=browser,
         goal=f"{goal} The page says \"All done\" when it received your request.",
@@ -101,8 +101,12 @@ TIPS = {
 
 
 def tasks():
-    for number, (name, task) in enumerate(TASKS.items(), 1):
-        item = dict(task, id=f"e{number}_{name}", category="Everyday", difficulty="Everyday", output_file="result.txt", shm="1g")
+    return prompts(TASKS, "e", "Everyday")
+
+
+def prompts(suite, letter, category):
+    for number, (name, task) in enumerate(suite.items(), 1):
+        item = dict(task, id=f"{letter}{number}_{name}", category=category, difficulty="Everyday", output_file="result.txt", shm="1g")
         goal, url, browser = item.pop("goal"), item.pop("url", None), item.pop("browser", None)
         if url:
             item["prompt_playwright"] = (

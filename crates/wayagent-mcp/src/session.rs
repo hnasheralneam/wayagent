@@ -266,7 +266,7 @@ pub struct News {
 
 fn targets(action: &Action) -> Vec<&str> {
     match action {
-        Action::ClickRef { ref_id, .. } => vec![ref_id],
+        Action::ClickRef { ref_id, .. } | Action::DoubleClick { ref_id: Some(ref_id), .. } => vec![ref_id],
         Action::TypeText { ref_id: Some(ref_id), .. } => vec![ref_id],
         Action::DragRef { from_ref, to_ref, .. } => vec![from_ref, to_ref],
         _ => Vec::new(),

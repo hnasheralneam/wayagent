@@ -86,7 +86,7 @@ pub fn tool_definitions() -> Value {
         },
         {
             "name": "desktop_act",
-            "description": "Do one or more things in a window, in order, and return what changed: new or changed lines of the element trees, opened or closed windows, and a waiting file dialog as portal_request. The answer comes when the application has reacted and shows the current contents, so do not add waits, and there is no need to check with desktop_state or desktop_snapshot; if the tree shows nothing, a picture is attached. Put everything you can already foresee in one call. Example: {\"actions\": [{\"op\": \"type_text\", \"ref_id\": \"r4\", \"text\": \"Ada\", \"replace\": true}, {\"op\": \"click_ref\", \"ref_id\": \"r7\"}]}\nOps: click_ref (ref_id) | type_text (text; ref_id, replace, submit = press Return after) | press_key (keysym) | drag_ref (from_ref, to_ref) | click_pos (x, y) | drag (x1, y1, x2, y2) | scroll (x, y, dx, dy)",
+            "description": "Do one or more things in a window, in order, and return what changed: new or changed lines of the element trees, opened or closed windows, and a waiting file dialog as portal_request. The answer comes when the application has reacted and shows the current contents, so do not add waits, and there is no need to check with desktop_state or desktop_snapshot; if the tree shows nothing, a picture is attached. Put everything you can already foresee in one call. Example: {\"actions\": [{\"op\": \"type_text\", \"ref_id\": \"r4\", \"text\": \"Ada\", \"replace\": true}, {\"op\": \"click_ref\", \"ref_id\": \"r7\"}]}\nOps: click_ref (ref_id) | double_click (ref_id, or x, y) | type_text (text; ref_id, replace, submit = press Return after) | press_key (keysym) | drag_ref (from_ref, to_ref) | click_pos (x, y) | drag (x1, y1, x2, y2) | scroll (x, y, dx, dy)",
             "inputSchema": {
                 "type": "object",
                 "required": ["actions"],
@@ -98,7 +98,7 @@ pub fn tool_definitions() -> Value {
                             "type": "object",
                             "required": ["op"],
                             "properties": {
-                                "op": { "type": "string", "enum": ["click_ref", "type_text", "press_key", "drag_ref", "click_pos", "drag", "scroll"] },
+                                "op": { "type": "string", "enum": ["click_ref", "double_click", "type_text", "press_key", "drag_ref", "click_pos", "drag", "scroll"] },
                                 "ref_id": { "type": "string", "description": "Element from the tree, e.g. \"r5\", or its exact name if that is unique. type_text without it goes to whatever has the focus." },
                                 "text": { "type": "string", "description": "Without ref_id, tabs press Tab and line breaks Return: \"15\\t27\\n8\\t9\\n\" fills two spreadsheet rows from the selected cell." },
                                 "replace": { "type": "boolean", "description": "Replace the field's contents instead of appending." },
@@ -210,6 +210,7 @@ async fn to_action(mut action: Value, window_id: &str, session: &Session) -> Res
         "click" if fields.contains_key("ref_id") => "click_ref",
         "click" => "click_pos",
         "drag" if fields.contains_key("from_ref") => "drag_ref",
+        "dblclick" | "double_click_ref" => "double_click",
         "type" => "type_text",
         "key" | "press" => "press_key",
         "wait" => "wait_ms",
@@ -273,6 +274,7 @@ fn example_of(op: &str) -> &'static str {
     match op {
         "click_pos" => r#"{"op":"click_pos","x":640,"y":360}"#,
         "type_text" => r#"{"op":"type_text","ref_id":"r4","text":"Ada","replace":true}"#,
+        "double_click" => r#"{"op":"double_click","ref_id":"r5"}"#,
         "press_key" => r#"{"op":"press_key","keysym":"ctrl+s"}"#,
         "drag" => r#"{"op":"drag","x1":100,"y1":100,"x2":300,"y2":100}"#,
         "drag_ref" => r#"{"op":"drag_ref","from_ref":"r8","to_ref":"r12"}"#,
@@ -430,7 +432,7 @@ async fn call_tool(name: &str, args: Value, session: &Session) -> Result<Value> 
                 actions.pop();
                 waits += 1;
             }
-            let positional = actions.iter().any(|a| matches!(a, Action::ClickPos { .. } | Action::Drag { .. }));
+            let positional = actions.iter().any(|a| matches!(a, Action::ClickPos { .. } | Action::Drag { .. } | Action::DoubleClick { ref_id: None, .. }));
             let current = session.last_rev().await == Some(expected_rev);
             let (mut rev, mut left, mut executed) = (expected_rev, actions, 0);
             let (mut resp, img_bytes) = loop {

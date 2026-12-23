@@ -120,6 +120,15 @@ pub enum Action {
         #[serde(default)]
         button: MouseButton,
     },
+    /// Double click an element, or a position when there is no `ref_id`.
+    DoubleClick {
+        #[serde(default)]
+        ref_id: Option<String>,
+        #[serde(default)]
+        x: i32,
+        #[serde(default)]
+        y: i32,
+    },
     /// Drag one element onto another.
     DragRef {
         from_ref: String,

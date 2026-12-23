@@ -1,0 +1,27 @@
+<!DOCTYPE html><html lang=en><head><meta charset=utf-8><title>Site</title><style>
+body{font:16px system-ui,sans-serif;margin:16px 24px;max-width:900px}li{padding:6px 0;list-style:none}td,th{padding:6px 14px;text-align:left}
+.err{color:#b00020}.days{display:grid;grid-template-columns:repeat(7,44px);gap:4px}summary{padding:6px 0;cursor:pointer}
+</style></head><body><main id=m></main><script>
+const $=s=>document.querySelector(s),m=$('#m');
+const done=o=>fetch('/done',{method:'POST',body:JSON.stringify(o)}).then(()=>{m.innerHTML='<h1>All done</h1><p>Your request was received.</p>'});
+const pages={
+inbox(){document.title='Inbox';
+ let M=[['Ingrid Moe','Keys for the cabin'],['Deals Weekly','Newsletter: 50% off shoes'],['Tax office','Your return was received'],['Bjorn Aas','Lunch on Friday?'],['Garden Club','Newsletter: spring bulbs'],['Library','Book due on Monday']].map((x,i)=>({id:i,from:x[0],subject:x[1],star:false}));
+ let reply=null;const show=()=>{m.innerHTML='<h1>Inbox</h1><button id=x>Delete selected</button> <button id=f>Finish</button><ul>'+M.map(k=>`<li><input type=checkbox data-i=${k.id} aria-label="Select ${k.subject}"> <button data-s=${k.id} aria-label="Star ${k.subject}" aria-pressed=${k.star}>${k.star?'★':'☆'}</button> <a href=# data-o=${k.id}>${k.from}: ${k.subject}</a></li>`).join('')+'</ul>';
+  $('#x').onclick=()=>{const c=[...m.querySelectorAll('input:checked')].map(b=>+b.dataset.i);M=M.filter(k=>!c.includes(k.id));show()};
+  m.querySelectorAll('[data-s]').forEach(b=>b.onclick=()=>{const k=M.find(k=>k.id==b.dataset.s);k.star=!k.star;show()});
+  m.querySelectorAll('[data-o]').forEach(a=>a.onclick=e=>{e.preventDefault();open(M.find(k=>k.id==a.dataset.o))});
+  $('#f').onclick=()=>done({left:M.map(k=>k.from),starred:M.filter(k=>k.star).map(k=>k.from),reply})};
+ const open=k=>{m.innerHTML=`<h1>${k.subject}</h1><p>From ${k.from}</p><p><label>Reply <textarea id=t rows=4 cols=50></textarea></label></p><button id=s>Send reply</button> <button id=b>Back</button>`;$('#b').onclick=show;$('#s').onclick=()=>{reply={to:k.from,text:$('#t').value.trim()};show()}};
+ show()},
+booking(){document.title='Table booking';const names=['January','February','March','April','May','June','July','August','September','October','November','December'];let y=2027,mo=0,day=null;
+ m.innerHTML='<h1>Book a table</h1><p>Date: <output id=v>none</output></p><p><button id=p aria-label="Previous month">‹</button> <b id=n></b> <button id=x aria-label="Next month">›</button></p><div class=days id=d></div><fieldset><legend>Time</legend>'+['18:00','19:30','21:00'].map(t=>`<label><input type=radio name=t value=${t}>${t}</label> `).join('')+'</fieldset><p><label>Guests <input type=range id=g min=1 max=12 value=2></label> <output id=go>2</output></p><p><label><input type=checkbox id=c> I accept the cancellation terms</label></p><p><button id=b>Book</button></p><p class=err id=e role=alert></p>';
+ const draw=()=>{$('#n').textContent=names[mo]+' '+y;$('#d').innerHTML='';for(let i=1;i<=new Date(y,mo+1,0).getDate();i++){const b=document.createElement('button');b.textContent=i;b.ariaLabel=`${i} ${names[mo]} ${y}`;b.onclick=()=>{day=b.ariaLabel;$('#v').textContent=day};$('#d').append(b)}};
+ $('#p').onclick=()=>{if(!mo--){mo=11;y--}draw()};$('#x').onclick=()=>{if(++mo>11){mo=0;y++}draw()};$('#g').oninput=()=>$('#go').textContent=$('#g').value;draw();
+ $('#b').onclick=()=>{const t=$('[name=t]:checked');if(!day||!t)return $('#e').textContent='Choose a date and a time.';if(!$('#c').checked)return $('#e').textContent='Accept the cancellation terms.';done({day,time:t.value,guests:+$('#g').value})}},
+stock(){document.title='Stock count';const P=[['Oak shelf',8],['Pine desk',3],['Ash stool',14],['Elm bench',5],['Birch lamp',21]];const S=Object.fromEntries(P);
+ m.innerHTML='<h1>Stock count</h1><p><label>Show <select id=w><option>All<option>Low stock</select></label></p><table id=l></table><p><button id=b>Submit count</button></p>';
+ const draw=()=>{$('#l').innerHTML='<tr><th>Item<th>In stock<th>Change</tr>'+Object.entries(S).filter(k=>$('#w').selectedIndex==0||k[1]<6).map(k=>`<tr><td>${k[0]}<td>${k[1]}<td><button data-k="${k[0]}" data-d=-1 aria-label="One less ${k[0]}">−</button> <button data-k="${k[0]}" data-d=1 aria-label="One more ${k[0]}">+</button></tr>`).join('');m.querySelectorAll('[data-k]').forEach(b=>b.onclick=()=>{S[b.dataset.k]+=+b.dataset.d;draw()})};
+ $('#w').onchange=draw;draw();$('#b').onclick=()=>done(S)},
+parcel(){document.title='Parcel';m.innerHTML='<h1>Parcel to Ada Li</h1>'+[['Sender','Northwind Traders, Bergen'],['Tracking','Number: NW-58213-K'],['Delivery','Expected on Thursday']].map(x=>`<details><summary>${x[0]}</summary><p>${x[1]}</p></details>`).join('')}
+};pages[location.pathname.slice(1)]()</script></body></html>
