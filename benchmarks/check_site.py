@@ -24,9 +24,9 @@ with (
         page.goto(f"http://127.0.0.1:{server.server_port}/")
         page.get_by_role("link", name="testing", exact=True).click()
         page.wait_for_selector("#heat table")
-        assert "158 scored attempts" in page.locator("#count").inner_text()
+        assert "192 scored attempts" in page.locator("#count").inner_text()
         page.get_by_role("combobox", name="Backend").select_option("regular")
-        assert "79 scored attempts" in page.locator("#count").inner_text()
+        assert "96 scored attempts" in page.locator("#count").inner_text()
         page.locator("#tables button").first.click()
         assert (
             page.locator("#tables th").first.get_attribute("aria-sort") == "ascending"

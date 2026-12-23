@@ -18,7 +18,7 @@
 
 - **[Agent Handbook (`docs/AGENT_GUIDE.md`)](docs/AGENT_GUIDE.md)** — **Start here if you are an AI agent** operating a desktop through `wayagent-mcp`. Also summarized in [AGENTS.md](AGENTS.md).
 - **[Architecture & Protocol (`docs/ARCHITECTURE.md`)](docs/ARCHITECTURE.md)** — Threading boundaries (`calloop` vs `tokio`), wire framing, `memfd` `SCM_RIGHTS`, damage tracking, and privacy curtain state machine.
-- **[Benchmarks & Empirical Results (`docs/BENCHMARKS.md`)](docs/BENCHMARKS.md)** — Paired campaigns against a regular Xvfb desktop, an earlier exploratory study, and a 3-way Inkscape poster experiment.
+- **[Benchmarks & Empirical Results (`docs/BENCHMARKS.md`)](docs/BENCHMARKS.md)** — Paired comparison with a regular Xvfb desktop, runs with extra time, everyday tasks, and a 3-way Inkscape poster experiment.
 
 ---
 
@@ -141,16 +141,21 @@ The viewer shows the live window and speaks plain HTTP. For a remote machine, ke
 
 ## Benchmark Results
 
-Paired runs of the same model, task and repetition on `wayagent` and on a vision-only `Xvfb + openbox + scrot + xdotool` desktop, using two variants of `qwen4-35b-a3b` on up to 32 tasks:
+The same model (`qwen4-35b-a3b`), task and repetition on `wayagent` and on a vision-only `Xvfb + openbox + scrot + xdotool` desktop: 32 tasks, three repetitions, 96 pairs, December 2026.
 
-| Campaign | `wayagent` passed | Regular desktop passed | Median attempt (`wayagent` vs regular) |
-| --- | :---: | :---: | :---: |
-| Remote VM, 86 pairs | **63 (73%)** | 52 (60%) | 36 s vs 58 s |
-| Containers, 96 pairs (newest) | **59 (61%)** | 57 (59%) | 60 s vs 72 s |
+| | `wayagent` | Regular desktop |
+| --- | :---: | :---: |
+| Passed within the limit | **92 / 96 (96%)** | 84 / 96 (88%) |
+| Median attempt | **23.7 standard s** | 38.2 standard s |
+| Screenshots taken | **83** | 592 |
+| Everyday tasks in browsers and common apps, 12 × 3 | 35 / 36 | **36 / 36** |
+| Eight hard tasks with ten times the limit, × 3 | 24 / 24 | 23 / 24 |
 
-In the newest campaign the pass rates are effectively tied. `wayagent` did better on modal recovery (3–0) and nested workflows (2–0), and worse on dropdown options (0–3), the Mousepad document (0–2) and the Calc sheet (0–2). The dropdown failures came from popup and click bugs that are now fixed, and the document failures most likely from guidance that ignored in-app save dialogs. The three Calc attempts were invalid, because the benchmark image had no Wayland backend for LibreOffice. **These numbers predate those fixes and have not been re-run.**
+On these tasks the advantage of `wayagent` is mostly speed and fewer screenshots: with enough time, the model completes nearly everything on either desktop.
 
-An earlier exploratory study of 40 short runs across four small models scored 10/20 vs 3/20. See [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for all of the data, the method and its limits.
+Attempts are limited in *standard seconds*: the time the desktop tools really took, plus generated tokens at a fixed 100 per second. The speed of the server that runs the model therefore does not affect the result. Three other models ran on `wayagent` only, with the 24 tasks that need no vision: `deepseek-flash` 72 / 72, `nemochonk-nano` 70 / 72 and `nanbeige-3b` 6 / 72.
+
+See [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for all of the data, the method and its limits, and [tests/browser](tests/browser/README.md) for the scripted browser suite.
 
 ## License
 

@@ -97,24 +97,27 @@ w1  "Document Editor"  org.wayagent.Fixture
     <section id="results" class="numbered">
       <h2><span class="n">2</span>Benchmarks</h2>
       <p>
-        We ran each task on Wayagent and on a standard <code>Xvfb</code> and <code>openbox</code> desktop driven by <code>scrot</code> and <code>xdotool</code>, pairing attempts by model, task and repetition. The models are two variants of <code>qwen4-35b-a3b</code>.
+        <code>qwen4-35b-a3b</code> did 32 tasks three times on Wayagent and on a standard <code>Xvfb</code> and <code>openbox</code> desktop driven by <code>scrot</code> and <code>xdotool</code>. Limits count the time desktop tools take plus generated tokens at a fixed rate, so the speed of the model's server does not matter.
       </p>
 
       <div class="table-scroll">
         <table>
-          <caption>Paired attempts passed</caption>
+          <caption>December 2026</caption>
           <thead>
-            <tr><th scope="col">Campaign</th><th scope="col" class="num">wayagent</th><th scope="col" class="num">Xvfb</th><th scope="col" class="num">Median attempt</th></tr>
+            <tr><th scope="col">Measure</th><th scope="col" class="num">wayagent</th><th scope="col" class="num">Xvfb</th></tr>
           </thead>
           <tbody>
-            <tr><td>Remote VM, 86 pairs</td><td class="num"><b>63</b> (73%)</td><td class="num">52 (60%)</td><td class="num">36 s vs 58 s</td></tr>
-            <tr><td>Containers, 96 pairs (newest)</td><td class="num"><b>59</b> (61%)</td><td class="num">57 (59%)</td><td class="num">60 s vs 72 s</td></tr>
+            <tr><td>Passed, 96 pairs</td><td class="num"><b>92</b> (96%)</td><td class="num">84 (88%)</td></tr>
+            <tr><td>Median attempt</td><td class="num"><b>23.7 s</b></td><td class="num">38.2 s</td></tr>
+            <tr><td>Screenshots</td><td class="num"><b>83</b></td><td class="num">592</td></tr>
+            <tr><td>Everyday tasks in browsers and common apps</td><td class="num">35 / 36</td><td class="num"><b>36</b> / 36</td></tr>
+            <tr><td>Eight hard tasks, ten times the limit</td><td class="num"><b>24</b> / 24</td><td class="num">23 / 24</td></tr>
           </tbody>
         </table>
       </div>
 
       <p>
-        In the newest campaign the pass rates are effectively tied. Wayagent did better at recovering from modals and worse on dropdowns and office documents. We have since fixed the dropdown bugs and a benchmark image that could not run LibreOffice on Wayland, but have not re-run the campaign. An earlier study of small models, with 79 matched pairs, scored 23 to 6.
+        The advantage is mostly speed and fewer screenshots. With enough time the model completes nearly everything on either desktop. These figures replace earlier ones, which were too low for the Xvfb desktop because of a bug in its click tool.
       </p>
       <p class="aside">
         In an Inkscape drawing test, generating the SVG directly outperformed driving a GUI.

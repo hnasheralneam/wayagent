@@ -19,20 +19,20 @@
 <section class="intro">
 <h1>Advanced testing</h1>
 <p class="lede">How often can an agent finish the same desktop task with accessibility tools or with screenshots and a mouse?</p>
-<h2>Historical study · 79 matched pairs</h2>
-<div class="score">Wayagent <strong>23 / 79 · 29.1%</strong></div>
-<meter min="0" max="79" value="23" aria-label="Wayagent passes"></meter>
-<div class="score">Xvfb <strong>6 / 79 · 7.6%</strong></div>
-<meter min="0" max="79" value="6" aria-label="Xvfb passes"></meter>
-<p class="aside">The full study recorded 23/100 and 6/79. We separate the 21 Wayagent-only attempts to compare like for like. The original 40 runs are included once.</p>
+<h2>Same model, both desktops · 96 pairs</h2>
+<div class="score">Wayagent <strong>92 / 96 · 95.8%</strong></div>
+<meter min="0" max="96" value="92" aria-label="Wayagent passes"></meter>
+<div class="score">Xvfb <strong>84 / 96 · 87.5%</strong></div>
+<meter min="0" max="96" value="84" aria-label="Xvfb passes"></meter>
+<p class="aside">With ten times the limit, eight hard tasks passed 24/24 on Wayagent and 23/24 on Xvfb. Twelve everyday tasks in browsers and common applications passed 35/36 and 36/36. Earlier figures are withdrawn: the Xvfb click tool had a bug that made that desktop look worse.</p>
 </section>
 <section class="numbered" id="data">
 <h2><span class="n">01</span>Results explorer</h2>
-<p id="progress">The advanced study uses a separate dataset. <a href="./results.json">Read the campaign snapshot</a>.</p>
+<p id="progress"><a href="./results.json">Read the campaign snapshot</a>.</p>
 <div id="filters"></div>
 <p id="count" aria-live="polite"></p>
 <div id="tables"></div>
-<p class="aside">Latency uses all scored attempts, including timeouts. The interval is a descriptive 95% Wilson interval. Repeated tasks and models can be correlated. A dash indicates missing data. Scroll tables horizontally to see every column.</p>
+<p class="aside">Standard seconds are the time desktop tools took plus generated tokens at 100 per second. They use all scored attempts, including timeouts. The interval is a descriptive 95% Wilson interval. Repeated tasks and models can be correlated. A dash indicates missing data. Scroll tables horizontally to see every column.</p>
 <a href="./results.csv" download>Download CSV</a> · <a href="./results.json" download>Download JSON</a>
 </section>
 <section class="numbered" id="tasks">
@@ -45,12 +45,12 @@
 <h2><span class="n">03</span>How we test</h2>
 <h3>Two desktops, one objective</h3>
 <p>OpenCode launches a fresh session on each attempt. Wayagent exposes accessibility references, revision checks, screenshots and file portals. The baseline uses Xvfb, Openbox, scrot and xdotool. Backend-specific prompts explain the tools. Exact file contents, structured output or application artifacts determine success.</p>
-<p>Advanced trials alternate desktop order across three repetitions. The limit is 90 seconds, or 240 seconds for long tasks. A correct artifact at grading time counts even if the agent has timed out. Infrastructure errors are excluded. Unmatched attempts remain separate until both sides finish.</p>
+<p>Advanced trials alternate desktop order across three repetitions. The limit is 90 standard seconds, or 240 for long tasks. A correct artifact finished after the limit counts as over the limit. Infrastructure errors are excluded. Unmatched attempts remain separate until both sides finish.</p>
 <h3>Vision and tool use</h3>
 <p>Models that report two synthetic image colors through tool calls qualify for both desktops. Tool-only qualifiers get a separate Wayagent track without canvas or real application tasks. The probe measures compatibility at run time.</p>
 <p>Tool counts include batched OpenCode calls. Screenshot, semantic and coordinate counts estimate operations from tool names and submitted code. Tokens sum reported input, output and reasoning, with cache reads listed separately. Provider accounting varies.</p>
 <h3>Engineering checks</h3>
-<p>Local verification runs the Rust suite and five Python test groups, including valid, invalid and absent outputs for all 32 graders. Scripted GTK controls completed 20 new scenarios under Xvfb. These checks run independently of the model trials.</p>
+<p>Local verification runs the Rust suite and the Python tests, including valid, invalid and absent outputs for all 32 graders. Scripted GTK controls completed 20 new scenarios under Xvfb. These checks run independently of the model trials.</p>
 <p>Headless Rust tests exercise GTK rendering, idle CPU, stale revisions, portal saves, cancellations, timeouts, replay rejection, privacy during takeover, and MCP transport. The protocol test sends malformed requests and 100 successive pings before launching the fixture.</p>
 <p>In one local Linux run, three fresh daemons returned their first state in about 101 ms each, measured with 50 ms socket polling. Resident memory rose 80–88 KiB over 500 state requests per daemon. Idle CPU registered 0 ticks over three seconds. A second session stayed empty when a GTK process in the first was killed.</p>
 <h3>Inkscape poster study</h3>

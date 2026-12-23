@@ -100,31 +100,31 @@
   </g>
 
   <!-- 4. Big Metrics Strip (3 Stat Cards) -->
-  <!-- Card 1: 73.3% -->
+  <!-- Card 1: 96% -->
   <g transform="translate(76, 1086)">
     <rect x="10" y="10" width="328" height="222" rx="18" fill="#111111"/>
     <rect x="0" y="0" width="328" height="222" rx="18" fill="#FFE600" stroke="#111111" stroke-width="5"/>
-    <text x="164" y="104" text-anchor="middle" font-family="'DejaVu Sans', sans-serif" font-size="80" font-weight="900" fill="#111111">73.3%</text>
+    <text x="164" y="104" text-anchor="middle" font-family="'DejaVu Sans', sans-serif" font-size="86" font-weight="900" fill="#111111">96%</text>
     <text x="164" y="152" text-anchor="middle" font-family="'DejaVu Sans', sans-serif" font-size="21" font-weight="900" fill="#111111">PASS RATE ON 32 TASKS</text>
-    <text x="164" y="188" text-anchor="middle" font-family="'DejaVu Sans Mono', monospace" font-size="18" font-weight="700" fill="#111111">vs 60.5% Xvfb (+12.8 pp)</text>
+    <text x="164" y="188" text-anchor="middle" font-family="'DejaVu Sans Mono', monospace" font-size="18" font-weight="700" fill="#111111">vs 88% Xvfb (96 pairs)</text>
   </g>
 
-  <!-- Card 2: 84% -->
+  <!-- Card 2: 86% -->
   <g transform="translate(436, 1086)">
     <rect x="10" y="10" width="328" height="222" rx="18" fill="#111111"/>
     <rect x="0" y="0" width="328" height="222" rx="18" fill="#38BDF8" stroke="#111111" stroke-width="5"/>
-    <text x="164" y="104" text-anchor="middle" font-family="'DejaVu Sans', sans-serif" font-size="86" font-weight="900" fill="#111111">84%</text>
+    <text x="164" y="104" text-anchor="middle" font-family="'DejaVu Sans', sans-serif" font-size="86" font-weight="900" fill="#111111">86%</text>
     <text x="164" y="152" text-anchor="middle" font-family="'DejaVu Sans', sans-serif" font-size="21" font-weight="900" fill="#111111">FEWER SCREENSHOTS</text>
-    <text x="164" y="188" text-anchor="middle" font-family="'DejaVu Sans Mono', monospace" font-size="18" font-weight="700" fill="#111111">175 vs 1,093 (182 pairs)</text>
+    <text x="164" y="188" text-anchor="middle" font-family="'DejaVu Sans Mono', monospace" font-size="18" font-weight="700" fill="#111111">83 vs 592 (96 pairs)</text>
   </g>
 
-  <!-- Card 3: 50% -->
+  <!-- Card 3: 38% -->
   <g transform="translate(796, 1086)">
     <rect x="10" y="10" width="328" height="222" rx="18" fill="#111111"/>
     <rect x="0" y="0" width="328" height="222" rx="18" fill="#4ADE80" stroke="#111111" stroke-width="5"/>
-    <text x="164" y="104" text-anchor="middle" font-family="'DejaVu Sans', sans-serif" font-size="86" font-weight="900" fill="#111111">50%</text>
-    <text x="164" y="152" text-anchor="middle" font-family="'DejaVu Sans', sans-serif" font-size="21" font-weight="900" fill="#111111">TEXT-ONLY MODELS PASS</text>
-    <text x="164" y="188" text-anchor="middle" font-family="'DejaVu Sans Mono', monospace" font-size="18" font-weight="700" fill="#111111">0 vision · 0% idle CPU</text>
+    <text x="164" y="104" text-anchor="middle" font-family="'DejaVu Sans', sans-serif" font-size="86" font-weight="900" fill="#111111">38%</text>
+    <text x="164" y="152" text-anchor="middle" font-family="'DejaVu Sans', sans-serif" font-size="21" font-weight="900" fill="#111111">LESS TIME PER TASK</text>
+    <text x="164" y="188" text-anchor="middle" font-family="'DejaVu Sans Mono', monospace" font-size="18" font-weight="700" fill="#111111">median, 24 vs 38 s</text>
   </g>
 
   <!-- 5. Bottom Feature Pills -->
@@ -157,5 +157,5 @@
   </g>
 
   <!-- 6. Footer -->
-  <text x="600" y="1526" text-anchor="middle" font-family="'DejaVu Sans Mono', monospace" font-size="23" font-weight="800" fill="#111111" letter-spacing="1">OPEN SOURCE (MIT / APACHE-2.0)  •  873 SCORED RUNS · 32 TASKS</text>
+  <text x="600" y="1526" text-anchor="middle" font-family="'DejaVu Sans Mono', monospace" font-size="23" font-weight="800" fill="#111111" letter-spacing="1">OPEN SOURCE (MIT / APACHE-2.0)  •  408 SCORED RUNS · 32 TASKS</text>
 </svg>
