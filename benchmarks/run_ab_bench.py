@@ -10,6 +10,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import sqlite3
 import subprocess
 import tempfile
@@ -28,6 +29,9 @@ DEFAULT_MODELS = [
     "opencode/mimo-v2.6-flash-free",
     "opencode/deepseek-v4.1-flash-free",
 ]
+
+# Set in the environment of each run, to find all of its processes.
+RUN_TAG = "WAYAGENT_BENCH_RUN"
 
 
 def ssh_run(cmd: str, timeout: int = 30) -> subprocess.CompletedProcess:
@@ -141,13 +145,43 @@ def wait_for_tools(mcp_cmd: list[str]) -> None:
         raise RuntimeError(f"the desktop's tools do not answer: {answer.stderr[-300:]}")
 
 
+def tagged(tag: str) -> list[int]:
+    """The processes of one run. OpenCode's server has its own session, and can outlive OpenCode."""
+    found = []
+    for environ in Path("/proc").glob("[0-9]*/environ"):
+        try:
+            if f"{RUN_TAG}={tag}".encode() in environ.read_bytes().split(b"\0"):
+                found.append(int(environ.parent.name))
+        except OSError:
+            continue
+    return found
+
+
+def describe(pids: list[int]) -> str:
+    """What the processes wait for, to explain a run that never started."""
+    out = []
+    for pid in pids:
+        proc = Path(f"/proc/{pid}")
+        try:
+            name = proc.joinpath("cmdline").read_bytes().replace(b"\0", b" ").decode(errors="replace")[:80]
+            threads = [
+                f"{(t / 'comm').read_text().strip()}:{(t / 'wchan').read_text()}" for t in proc.glob("task/*")
+            ]
+            out.append(f"  {pid} {name} [{' '.join(threads)}]")
+        except OSError:
+            continue
+    return "\n".join(out)
+
+
 def run_agent(cmd: list[str], cwd: str, limit_s: float) -> tuple[str, int | None, str | None]:
     """Run OpenCode until it ends or a finished step takes it past the limit.
 
     Returns its output, its exit code and why it was stopped: None, "limit" or "wall".
     """
+    tag = uuid.uuid4().hex
     proc = subprocess.Popen(
-        cmd, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True
+        cmd, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+        env={**os.environ, RUN_TAG: tag},
     )
     stopped = []
 
@@ -155,11 +189,17 @@ def run_agent(cmd: list[str], cwd: str, limit_s: float) -> tuple[str, int | None
         stopped.append("wall")
         proc.kill()
 
+    def no_answer():
+        try:
+            print(f"no first answer; processes:\n{describe(tagged(tag))}", flush=True)
+        finally:
+            wall()
+
     db = opencode_db()
     timer = threading.Timer(limit_s * WALL_FACTOR, wall)
     timer.start()
     # An endpoint can lose a request; the run then waits for ever.
-    first_answer = threading.Timer(FIRST_ANSWER_S, wall)
+    first_answer = threading.Timer(FIRST_ANSWER_S, no_answer)
     first_answer.start()
     lines, desktop, generated = [], 0.0, 0
     try:
@@ -186,6 +226,9 @@ def run_agent(cmd: list[str], cwd: str, limit_s: float) -> tuple[str, int | None
         if proc.poll() is None:
             proc.kill()
             proc.wait()
+        for pid in tagged(tag):
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(pid, signal.SIGKILL)
         proc.stdout.close()
     return "".join(lines), returncode, stopped[0] if stopped else None
 

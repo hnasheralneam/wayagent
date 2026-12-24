@@ -1,8 +1,11 @@
 import csv
 import io
 import json
+import tempfile
+import time
 import unittest
 import zipfile
+from pathlib import Path
 from subprocess import CompletedProcess
 from unittest.mock import patch
 
@@ -136,6 +139,23 @@ class Lab(unittest.TestCase):
         self.assertEqual((stopped, code), (None, 0))
         out, _, stopped = run_agent([sys.executable, "-c", "import time; time.sleep(30)"], ".", 0.05)
         self.assertEqual(stopped, "wall")
+
+    def test_a_run_leaves_no_process_behind(self):
+        import sys
+
+        # Like OpenCode's server: a session of its own, which outlives its parent.
+        child = "import subprocess,sys; print(subprocess.Popen(['sleep','60'],start_new_session=True,stdout=subprocess.DEVNULL).pid, file=open(sys.argv[1],'w'))"
+        for after in ("", "; import time; time.sleep(30)"):
+            with tempfile.TemporaryDirectory() as d:
+                run_agent([sys.executable, "-c", child + after, f"{d}/pid"], ".", 0.2)
+                pid = Path(d, "pid").read_text().strip()
+            for _ in range(50):
+                stat = Path(f"/proc/{pid}/stat")
+                if not stat.exists() or stat.read_text().rsplit(")", 1)[1].split()[0] == "Z":
+                    break
+                time.sleep(0.05)
+            else:
+                self.fail("the child still runs")
 
     def test_public_snapshot(self):
         data = json.loads((SITE / "results.json").read_text())
