@@ -636,11 +636,24 @@ impl WayAgentState {
                         )));
                     }
                 } else {
+                    // Untargeted listing: keep privacy-locked windows visible but
+                    // redacted, so a polling agent sees that a window exists behind
+                    // the curtain instead of concluding every window closed. The
+                    // title can reveal page content, so it is blanked; no tree is
+                    // ever crawled for a locked window (see crawl_windows).
                     let list = self
                         .windows
                         .values()
-                        .filter(|w| !self.is_window_privacy_locked(&w.window_id))
-                        .map(|w| w.info(false))
+                        .map(|w| {
+                            if self.is_window_privacy_locked(&w.window_id) {
+                                let mut info = w.info(true);
+                                info.title = String::new();
+                                info.a11y_node_count = 0;
+                                info
+                            } else {
+                                w.info(false)
+                            }
+                        })
                         .collect();
                     let _ = reply.send(Ok((self.state_rev, list)));
                 }

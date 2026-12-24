@@ -587,7 +587,7 @@ async fn dispatch_message(
                 Err(e) => (
                     ServerResponse::Error {
                         error: WireError::new(
-                            ErrorCode::ErrInternal,
+                            ErrorCode::ErrInvalidAction,
                             format!("failed to spawn {}: {e}", final_cmd[0]),
                         ),
                     },
