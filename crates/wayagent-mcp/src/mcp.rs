@@ -21,7 +21,7 @@ use wayagent_proto::{
 };
 
 use crate::client::WayagentClient;
-use crate::session::{News, Pace, Session};
+use crate::session::{without_effect, News, Pace, Session};
 
 const PICTURE_NOTE: &str = "the whole window as it is now; its pixels are the x and y of click_pos and drag";
 /// Browsers and office suites need several seconds on a slow machine.
@@ -439,6 +439,7 @@ async fn call_tool(name: &str, args: Value, session: &Session) -> Result<Value> 
             }
             let positional = actions.iter().any(|a| matches!(a, Action::ClickPos { .. } | Action::Drag { .. } | Action::DoubleClick { ref_id: None, .. }));
             let current = session.last_rev().await == Some(expected_rev);
+            let done = actions.clone();
             let (mut rev, mut left, mut executed) = (expected_rev, actions, 0);
             let mut resp = loop {
                 let batch = ClientMessage::ExecuteBatch {
@@ -474,7 +475,15 @@ async fn call_tool(name: &str, args: Value, session: &Session) -> Result<Value> 
                 _ => {}
             }
             let is_error = matches!(resp, ServerResponse::Error { .. });
-            let (answer, news) = with_news(&resp, session, pace).await;
+            let labels = session.labels(&window_id).await;
+            let (mut answer, news) = with_news(&resp, session, pace).await;
+            let quiet = !is_error && answer.get("windows").is_none() && answer.get("portal_request").is_none();
+            if let Some(changes) = answer["changes"].as_str().filter(|_| quiet) {
+                let name = |id: &str| labels.get(id).cloned().unwrap_or_else(|| id.to_string());
+                if let Some(note) = without_effect(&done, changes, name) {
+                    answer["changes"] = json!(note);
+                }
+            }
             let mut result = text_result(is_error, &answer);
             // Asked for or needed, the picture is taken after the application has redrawn.
             let wanted = return_dirty_crop || (positional && news.nothing_new && !is_error);

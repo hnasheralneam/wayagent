@@ -41,7 +41,7 @@ w2 "Save changes?" (whole tree)
 [r1] frame "Save changes?"
   [r2] button "Save"
 ```
-Lines that are not mentioned are as you last saw them. `nothing visible in the trees` means the action ran but changed nothing that is listed: after a click or drag by position a picture is attached, for a slow page use `desktop_wait` with `tree_changed`. New windows with nothing to operate in their tree, such as canvases, also come with a picture.
+Lines that are not mentioned are as you last saw them. `clicked [r4] button "Next"; nothing visible in the trees` means the action ran but changed nothing that is listed: after a click or drag by position a picture is attached, for a slow page use `desktop_wait` with `tree_changed`. New windows with nothing to operate in their tree, such as canvases, also come with a picture.
 
 wayagent remembers what it has shown only on a stdio connection. Over HTTP the trees come back whole and `expected_rev` is required.
 
@@ -169,7 +169,7 @@ Some icon views list no files. Switch to the list view (`press_key ctrl+2` in Th
 - `desktop_state` lists every open window, even when you ask for one `window_id`. A window with `parent_window_id` is usually a dialog that blocks its parent: deal with it first, or input to the parent is ignored.
 
 ### `children_not_listed=N`
-- The element has too many children to list, or is a submenu of a closed menu (open the menu to list it). A spreadsheet shows the filled cells that are on screen as `value="A1=15 B1=27 C1=42"`. `active=A2` is the cell that typing goes to. Use the keyboard (type, `Tab`, `Return`, arrows) or a snapshot with `click_pos`.
+- The element has too many children to list, or is a submenu of a closed menu (open the menu to list it). A spreadsheet shows the filled cells that are on screen as `value="A1=15 B1=27 C1=42"`. `active=A2` is the cell that typing goes to, also with the ref of the sheet; tabs and line breaks in the text go to the next cell. To go to another cell, type its address into the name box with `submit: true`, or use the keyboard or a snapshot with `click_pos`.
 
 ### Tables
 - A table of plain cells has one line per row, and each cell has its own ref: `[r41] row "1" | [r42] "Region" | [r43] "Units"`.

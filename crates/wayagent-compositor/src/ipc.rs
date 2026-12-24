@@ -1372,7 +1372,13 @@ impl Batch<'_> {
                     replace,
                     submit,
                 } => {
-                    self.type_into_focus(text, replace.unwrap_or(false), submit).await?;
+                    let replace = replace.unwrap_or(false);
+                    // Short text is typed as keys anyway.
+                    if !replace && crate::input::types_via_clipboard(&text) && self.on_sheet().await? {
+                        self.type_into_cells(&text, submit).await?;
+                    } else {
+                        self.type_into_focus(text, replace, submit).await?;
+                    }
                     self.text_entered = true;
                 }
                 key @ Action::PressKey { .. } => {
@@ -1493,6 +1499,17 @@ impl Batch<'_> {
         submit: bool,
     ) -> Result<(), WireError> {
         let a11y = self.ready_for_semantic_action().await?;
+        // A click would choose another cell, and what is typed overwrites the active one.
+        if a11y.off_sheet(self.window_id, ref_id).await {
+            // From the name box, this returns to the active cell. Given the focus by the
+            // accessibility interface, LibreOffice goes to A1.
+            self.pending.push((press("Escape", vec![]), false));
+            self.flush().await?;
+        }
+        if a11y.focus_sheet(self.window_id, ref_id).await {
+            self.keys_from = Some(tokio::time::Instant::now() + CLICK_TO_KEY_DELAY);
+            return self.type_into_cells(&text, submit).await;
+        }
         // Set as contents, line breaks would stay inside the one paragraph.
         if text.contains('\n') && a11y.write_at_paragraph(self.window_id, ref_id, replace).await {
             self.keys_from = Some(tokio::time::Instant::now() + CLICK_TO_KEY_DELAY);
@@ -1542,6 +1559,47 @@ impl Batch<'_> {
         a11y.let_typing_land(self.window_id, ref_id, &text).await;
         if submit {
             self.pending.push((press("Return", vec![]), false));
+        }
+        Ok(())
+    }
+
+    async fn on_sheet(&mut self) -> Result<bool, WireError> {
+        self.let_shortcut_land().await?;
+        self.flush().await?;
+        match &self.ctx.a11y {
+            Some(a11y) => Ok(a11y.on_sheet(self.window_id).await),
+            None => Ok(false),
+        }
+    }
+
+    /// Type into a spreadsheet from its active cell on: tabs and line breaks go to the next
+    /// cell as keys. Pasted, a line break would end up inside the cell.
+    async fn type_into_cells(&mut self, text: &str, submit: bool) -> Result<(), WireError> {
+        let executed = self.executed;
+        for part in text.split_inclusive(['\t', '\n']) {
+            let cell = part.trim_end_matches(['\t', '\n', '\r']);
+            if !cell.is_empty() {
+                if !crate::input::can_type_by_key(cell) || cell.len() > MAX_KEYED_TEXT {
+                    // LibreOffice loses the next key after a paste onto a cell, and the paste
+                    // itself in a cell opened with a single F2.
+                    for key in ["Delete", "F2", "F2"] {
+                        self.pending.push((press(key, vec![]), false));
+                    }
+                }
+                self.type_into_focus(cell.to_string(), false, false).await?;
+                self.executed = executed;
+            }
+            match part.chars().last() {
+                Some('\t') => self.pending.push((press("Tab", vec![]), false)),
+                Some('\n') => self.pending.push((press("Return", vec![]), false)),
+                _ => {}
+            }
+        }
+        if submit {
+            self.pending.push((press("Return", vec![]), true));
+        } else {
+            self.flush().await?;
+            self.executed = executed + 1;
         }
         Ok(())
     }

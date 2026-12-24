@@ -152,6 +152,8 @@ pub struct ResolvedRef {
     pub is_plain_button: bool,
     /// A paragraph of a document that is being edited.
     pub is_prose: bool,
+    /// A spreadsheet: typing goes to its active cell.
+    pub is_sheet: bool,
     /// Size of the window.
     pub canvas: (i32, i32),
 }
@@ -1309,9 +1311,65 @@ impl A11yBridge {
         write.await == Some(true)
     }
 
-    /// Whether the keyboard writes into a paragraph of a document.
+    /// Whether the element is a spreadsheet and the keyboard is elsewhere.
+    pub async fn off_sheet(&self, window_id: &str, ref_id: &str) -> bool {
+        let key = (window_id.to_string(), ref_id.to_string());
+        let Some(node) = self.ref_table.read().await.get(&key).cloned().filter(|node| node.is_sheet) else {
+            return false;
+        };
+        let id = (node.bus_name, node.object_path);
+        let states = async { proxy!(self, AccessibleProxy, &id)?.get_state().await.ok() }.await;
+        states.is_some_and(|s| !s.contains(State::Focused))
+    }
+
+    /// Give a spreadsheet the keyboard, unless it has it.
+    /// `false`: the element is something else, or does not take the focus.
+    pub async fn focus_sheet(&self, window_id: &str, ref_id: &str) -> bool {
+        let key = (window_id.to_string(), ref_id.to_string());
+        let Some(node) = self.ref_table.read().await.get(&key).cloned().filter(|node| node.is_sheet) else {
+            return false;
+        };
+        if self.is_pid_locked(node.pid).await {
+            return false;
+        }
+        let id = (node.bus_name, node.object_path);
+        let focus = async {
+            let sheet = proxy!(self, AccessibleProxy, &id)?;
+            let focused = || async { Some(sheet.get_state().await.ok()?.contains(State::Focused)) };
+            for look in 0.. {
+                if focused().await? {
+                    break;
+                }
+                if look == 5 {
+                    proxy!(self, ComponentProxy, &id)?.grab_focus().await.ok()?;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+            Some(())
+        };
+        matches!(tokio::time::timeout(TYPING_LAND_LIMIT, focus).await, Ok(Some(())))
+    }
+
+    /// Whether a key would overwrite the active cell of a spreadsheet, rather than write
+    /// into a cell that is being edited or into another field.
+    pub async fn on_sheet(&self, window_id: &str) -> bool {
+        let table = self.ref_table.read().await;
+        let sheet = table.iter().find(|((window, _), node)| window == window_id && node.is_sheet);
+        let Some(id) = sheet.map(|(_, n)| (n.bus_name.clone(), n.object_path.clone())) else {
+            return false;
+        };
+        drop(table);
+        let states = async { proxy!(self, AccessibleProxy, &id)?.get_state().await.ok() }.await;
+        states.is_some_and(|s| s.contains(State::Focused) && s.contains(State::Editable))
+    }
+
+    /// Whether the keyboard writes into a paragraph of a document. The input line of a
+    /// spreadsheet is none, though it looks like one.
     pub async fn writes_prose(&self, window_id: &str) -> bool {
         let table = self.ref_table.read().await;
+        if table.iter().any(|((window, _), node)| window == window_id && node.is_sheet) {
+            return false;
+        }
         let prose = table.iter().filter(|((window, _), node)| window == window_id && node.is_prose);
         let ids: Vec<ObjectId> =
             prose.take(MAX_CHILDREN).map(|(_, n)| (n.bus_name.clone(), n.object_path.clone())).collect();
@@ -1526,6 +1584,8 @@ fn build_tree(
                     actions: node.actions.clone(),
                     is_text: node.value_len.is_some(),
                     is_prose: node.role == Role::Paragraph && node.value_len.is_some(),
+                    is_sheet: node.role == Role::Table
+                        && node.omitted_children.is_some_and(|n| n > MAX_LISTABLE_CHILDREN),
                     is_plain_button: node.showing
                         && !node.scrolls
                         && matches!(node.role, Role::Button | Role::ToggleButton),
@@ -1868,6 +1928,7 @@ mod tests {
             is_text: false,
             is_plain_button: false,
             is_prose: false,
+            is_sheet: false,
             canvas: (1280, 720),
         }
     }

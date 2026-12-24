@@ -11,6 +11,8 @@ use wayagent_proto::{A11yTree, Action, ClientMessage, ServerEvent, ServerRespons
 use crate::client::WayagentClient;
 
 /// Time for the application to answer an action before the first look.
+const NOTHING_NEW: &str = "nothing visible in the trees";
+const REST_AS_BEFORE: &str = "(new or changed lines, the rest is as before)";
 const ANSWER_DELAY: Duration = Duration::from_millis(120);
 /// With more, only their number is worth telling.
 const MAX_GONE_LISTED: usize = 12;
@@ -131,6 +133,14 @@ impl Session {
         }
     }
 
+    /// An element as the trees show it, without its state: `[r4] button "Continue"`.
+    pub async fn labels(&self, window_id: &str) -> BTreeMap<String, String> {
+        let Some(shown) = &self.shown else { return BTreeMap::new() };
+        let shown = shown.lock().await;
+        let lines = shown.trees.get(window_id).into_iter().flatten().flat_map(|l| elements(l));
+        lines.map(|l| (ref_of(&l).to_string(), format!("[{}] {} {}", ref_of(&l), role(&l), name_of(&l)).trim_end().to_string())).collect()
+    }
+
     /// Remember a complete answer of `desktop_state`.
     pub async fn remember(&self, response: &ServerResponse) {
         let (Some(shown), ServerResponse::State { state_rev, windows, trees }) = (&self.shown, response) else {
@@ -239,7 +249,7 @@ impl Session {
             now.insert(tree.window_id.clone(), lines);
         }
         let nothing_new = news.is_empty();
-        let news = if nothing_new { "nothing visible in the trees".to_string() } else { news.join("\n") };
+        let news = if nothing_new { NOTHING_NEW.to_string() } else { news.join("\n") };
         answer.insert("changes".into(), json!(news));
 
         if let Some(shown) = guard.as_deref_mut() {
@@ -269,6 +279,29 @@ pub struct News {
     pub nothing_new: bool,
     /// A new window whose tree has nothing to operate, such as a canvas.
     pub unlisted: Option<String>,
+}
+
+/// Say what was done last if nothing in the trees shows it: no line changed, or only those of
+/// the fields that were typed into. Without that, agents doubt that a click arrived.
+pub fn without_effect(actions: &[Action], changes: &str, name: impl Fn(&str) -> String) -> Option<String> {
+    let typed: Vec<&str> = actions.iter().filter(|a| matches!(a, Action::TypeText { .. })).flat_map(targets).collect();
+    let quiet = changes == NOTHING_NEW
+        || !changes.contains("(whole tree)")
+            && changes.lines().all(|l| l.ends_with(REST_AS_BEFORE) || typed.contains(&ref_of(l)));
+    let done = match actions.last().filter(|_| quiet)? {
+        Action::ClickRef { ref_id, .. } => format!("clicked {}", name(ref_id)),
+        Action::DoubleClick { ref_id: Some(ref_id), .. } => format!("double-clicked {}", name(ref_id)),
+        Action::ClickPos { x, y, .. } => format!("clicked at {x},{y}"),
+        Action::Drag { x1, y1, x2, y2, .. } => format!("dragged from {x1},{y1} to {x2},{y2}"),
+        Action::PressKey { keysym, modifiers } if modifiers.is_empty() => format!("pressed {keysym}"),
+        Action::TypeText { submit: true, .. } => "pressed Return".into(),
+        _ => return None,
+    };
+    Some(if changes == NOTHING_NEW {
+        format!("{done}; {NOTHING_NEW}")
+    } else {
+        format!("{changes}\n{done}; nothing else changed in the trees")
+    })
 }
 
 fn targets(action: &Action) -> Vec<&str> {
@@ -407,7 +440,7 @@ fn difference(before: Option<&Vec<String>>, now: &[String]) -> Option<String> {
     if new.len() * 10 > now.len() * 9 {
         return Some(format!("(whole tree)\n{}", now.join("\n")));
     }
-    let mut text = String::from("(new or changed lines, the rest is as before)");
+    let mut text = String::from(REST_AS_BEFORE);
     for line in new {
         text.push('\n');
         text.push_str(line);
@@ -426,6 +459,21 @@ mod tests {
 
     fn lines(text: &str) -> Vec<String> {
         text.lines().map(String::from).collect()
+    }
+
+    #[test]
+    fn actions_without_effect_are_named() {
+        let typed = Action::TypeText { ref_id: Some("r2".into()), text: "5".into(), replace: None, submit: false };
+        let click = Action::ClickRef { ref_id: "r4".into(), button: Default::default() };
+        let name = |r: &str| format!("[{r}] button \"Next\"");
+        let field = format!("w1 \"x\" {REST_AS_BEFORE}\n  [r2] text \"Sum\" value=\"5\"");
+        let both = [typed.clone(), click.clone()];
+        let note = without_effect(&both, &field, name).unwrap();
+        assert!(note.starts_with(&field) && note.ends_with("clicked [r4] button \"Next\"; nothing else changed in the trees"));
+        assert_eq!(without_effect(&both, &format!("{field}\n  [r1] label \"Done\""), name), None);
+        assert_eq!(without_effect(&both, &format!("{field}\ngone: r9"), name), None);
+        assert_eq!(without_effect(&[typed], &field, name), None);
+        assert!(without_effect(&[click], NOTHING_NEW, name).unwrap().starts_with("clicked [r4]"));
     }
 
     #[test]
