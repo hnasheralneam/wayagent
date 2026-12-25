@@ -29,6 +29,7 @@ wayagent/
 ├── Cargo.toml                      # Pinned workspace dependencies (Smithay 0.7.0, zbus 5, atspi 0.30, axum 0.8)
 ├── Containerfile                   # Rootless Debian Trixie container (glibc)
 ├── Containerfile.alpine            # Minimal rootless Alpine container (musl)
+├── CHANGELOG.md                    # What changed in each release
 ├── AGENTS.md                       # Quick-reference operational rules for AI agents
 ├── docs/
 │   ├── AGENT_GUIDE.md              # Dedicated agent playbook & exact tool/action recipes
@@ -45,6 +46,7 @@ wayagent/
 │   └── wayagent-mcp/               # Thin 7-tool MCP server (`wayagent-mcp`) + `wayagent ctl` CLI
 ├── tests/
 │   ├── browser/                    # Chromium, Firefox and WebKitGTK suite (containers, see its README)
+│   ├── spreadsheet/                # LibreOffice Calc typing suite (container)
 │   └── fixtures/gtk4-fixture/      # Minimal Rust/GTK4 test app (Entry, Save portal, SIGUSR1 modal, canvas)
 └── benchmarks/                     # 32-task desktop suite, regular Xvfb baseline MCP, runners & raw JSON results
 ```
@@ -114,6 +116,8 @@ Both images run as uid 1000 and include the Pixman compositor, CLI, MCP server, 
 | --- | --- | --- |
 | `ghcr.io/hnasheralneam/wayagent:alpine` | Alpine 3.24 (musl) | Minimal base for applications installed via `apk` |
 | `ghcr.io/hnasheralneam/wayagent:debian` or `:latest` | Debian 13 (glibc) | General Linux application compatibility (prebuilt glibc apps) |
+
+These two follow `main`. Releases are tagged `:vX.Y.Z` (Debian) and `:vX.Y.Z-alpine`; see [CHANGELOG.md](CHANGELOG.md).
 
 Neither release image ships GUI toolkits, test fixtures, or desktop applications. Add the desired applications and their dependencies in a derived image (`apk` on Alpine, `apt` on Debian). Both variants use CPU rendering.
 
