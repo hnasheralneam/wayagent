@@ -884,6 +884,12 @@ impl A11yBridge {
             }
         }
 
+        if let Ok(Some(outcome)) =
+            tokio::time::timeout(NODE_TIMEOUT, self.dropdown_click(&resolved)).await
+        {
+            return Ok(outcome);
+        }
+
         if let Some(bbox) = bbox {
             self.leave_text_field(&resolved).await;
             let (dx, dy) = self.duplicated_offset(&resolved).await;
@@ -911,7 +917,7 @@ impl A11yBridge {
             return None;
         }
         if role == Role::MenuItem {
-            if let Some(steps) = self.steps_to_option(&id, &proxy).await {
+            if let Some(steps) = self.steps_to_option(&id, &proxy, State::Selected).await {
                 return Some(ClickRefOutcome::PickOption(steps));
             }
         }
@@ -919,15 +925,41 @@ impl A11yBridge {
         Some(ClickRefOutcome::FallbackClickPos(x, y))
     }
 
-    /// How far below the selected option of its list this one is.
-    async fn steps_to_option(&self, id: &ObjectId, option: &AccessibleProxy<'_>) -> Option<i32> {
+    /// GTK4 before 4.16 reports the options of an open drop-down list several pixels too
+    /// high, so a click can hit the one above. The focus is in the list: use the keyboard.
+    async fn dropdown_click(&self, resolved: &ResolvedRef) -> Option<ClickRefOutcome> {
+        let id = (resolved.bus_name.clone(), resolved.object_path.clone());
+        let option = proxy!(self, AccessibleProxy, &id)?;
+        if option.get_role().await.ok()? != Role::ListItem {
+            return None;
+        }
+        // combo_box > list_box > list > list_item, with layout boxes in between
+        let mut ancestor = id.clone();
+        for _ in 0..8 {
+            let parent = proxy!(self, AccessibleProxy, &ancestor)?.parent().await.ok()?;
+            ancestor = (parent.name_as_str()?.to_string(), parent.path_as_str().to_string());
+            if proxy!(self, AccessibleProxy, &ancestor)?.get_role().await.ok()? == Role::ComboBox {
+                let steps = self.steps_to_option(&id, &option, State::Focused).await?;
+                return Some(ClickRefOutcome::PickOption(steps));
+            }
+        }
+        None
+    }
+
+    /// How far below the option of its list that is in this state this one is.
+    async fn steps_to_option(
+        &self,
+        id: &ObjectId,
+        option: &AccessibleProxy<'_>,
+        state: State,
+    ) -> Option<i32> {
         let parent = option.parent().await.ok()?;
         let parent = (parent.name_as_str()?.to_string(), parent.path_as_str().to_string());
         let options = children_of(&proxy!(self, AccessibleProxy, &parent)?).await;
         let target = options.iter().position(|o| o.1 == id.1)?;
         for (index, option) in options.iter().enumerate() {
             let states = proxy!(self, AccessibleProxy, option)?.get_state().await.ok()?;
-            if states.contains(State::Selected) {
+            if states.contains(state) {
                 return Some(target as i32 - index as i32);
             }
         }
