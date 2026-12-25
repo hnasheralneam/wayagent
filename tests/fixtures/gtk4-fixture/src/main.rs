@@ -24,6 +24,10 @@ fn main() -> glib::ExitCode {
         .build();
 
     app.connect_activate(move |app| {
+        // A blinking caret redraws for 10 seconds, which would count against the idle CPU test.
+        if let Some(settings) = gtk4::Settings::default() {
+            settings.set_gtk_cursor_blink(false);
+        }
         if canvas_only {
             build_canvas_window(app);
         } else if popover {

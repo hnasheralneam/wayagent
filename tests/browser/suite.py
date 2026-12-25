@@ -6,6 +6,7 @@ usage: suite.py BROWSER [SCENARIO...]
 """
 
 import http.server
+import datetime
 import json
 import os
 import re
@@ -222,14 +223,17 @@ def hover():
 def date():
     do("spin.*onth" if lines("spin.*onth") else "(date|entry|section|panel).*Arrival")
     pause()
-    if lines('label "25"'):  # Epiphany opens a calendar
-        do('label "25"')
+    if lines('label "25"'):  # Epiphany opens a calendar at today, and ignores a click on today
+        today = datetime.date.today()
+        chosen = today.replace(day=24 if today.day == 25 else 25)
+        do(f'label "{chosen.day}"')
         pause()
     else:
+        chosen = datetime.date(2026, 12, 25)
         newest(typed("12252026"))
     fill("Guests", "3")
     do('button "Search')
-    return "trip", "2026-12-25|3"
+    return "trip", f"{chosen}|3"
 
 
 def upload():

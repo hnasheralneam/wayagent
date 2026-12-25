@@ -150,8 +150,11 @@ class Lab(unittest.TestCase):
                 run_agent([sys.executable, "-c", child + after, f"{d}/pid"], ".", 0.2)
                 pid = Path(d, "pid").read_text().strip()
             for _ in range(50):
-                stat = Path(f"/proc/{pid}/stat")
-                if not stat.exists() or stat.read_text().rsplit(")", 1)[1].split()[0] == "Z":
+                try:
+                    state = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0]
+                except (FileNotFoundError, ProcessLookupError):
+                    break
+                if state == "Z":
                     break
                 time.sleep(0.05)
             else:
