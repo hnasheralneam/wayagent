@@ -4,7 +4,9 @@ use std::path::PathBuf;
 use anyhow::Result;
 use clap::{Parser, Subcommand, ValueEnum};
 use wayagent_mcp::WayagentClient;
-use wayagent_proto::{Action, ClientMessage, PortalReply, SnapshotRegion, WaitCondition};
+use wayagent_proto::{
+    Action, ClientMessage, PortalReply, ServerResponse, SnapshotRegion, WaitCondition,
+};
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
 enum CliSnapshotMode {
@@ -62,10 +64,10 @@ enum CtlCommand {
         dirty_crop: bool,
     },
     Wait {
-        /// JSON WaitCondition object
+        /// JSON WaitCondition object; an optional "timeout_ms" sibling is accepted
         condition_json: String,
-        #[arg(long, default_value_t = 5000)]
-        timeout_ms: u64,
+        #[arg(long)]
+        timeout_ms: Option<u64>,
     },
     PortalRespond {
         request_id: String,
@@ -85,12 +87,29 @@ enum CtlCommand {
     },
 }
 
-fn parse_wait_condition(input: &str) -> Result<WaitCondition> {
-    const EXPECTED_SHAPE: &str =
-        "flat {\"condition\":\"portal_request\"} or nested {\"condition\":{\"condition\":\"portal_request\"}}";
+fn parse_wait_condition(input: &str) -> Result<(WaitCondition, Option<u64>)> {
+    const EXPECTED_SHAPE: &str = "flat {\"condition\":\"portal_request\"} or nested {\"condition\":{\"condition\":\"portal_request\"}} (an optional \"timeout_ms\" sibling is accepted)";
 
     let value: serde_json::Value = serde_json::from_str(input)
         .map_err(|e| anyhow::anyhow!("invalid wait condition JSON: {e}"))?;
+
+    // An optional top-level "timeout_ms" sibling is accepted in both shapes; the
+    // explicit --timeout-ms flag wins over it, and it wins over the 5000 ms default.
+    let mut timeout_ms = None;
+    let value = match value.as_object() {
+        Some(obj) if obj.contains_key("timeout_ms") => {
+            let mut obj = obj.clone();
+            let raw = obj.remove("timeout_ms").unwrap();
+            timeout_ms = Some(raw.as_u64().ok_or_else(|| {
+                anyhow::anyhow!(
+                    "invalid wait condition: \"timeout_ms\" must be a non-negative integer"
+                )
+            })?);
+            serde_json::Value::Object(obj)
+        }
+        _ => value,
+    };
+
     let condition = match value.as_object() {
         Some(obj) if obj.len() == 1 && obj.get("condition").is_some_and(|v| v.is_object()) => {
             obj.get("condition").cloned().unwrap()
@@ -103,9 +122,10 @@ fn parse_wait_condition(input: &str) -> Result<WaitCondition> {
         _ => value,
     };
 
-    serde_json::from_value(condition).map_err(|e| {
+    let condition = serde_json::from_value(condition).map_err(|e| {
         anyhow::anyhow!("invalid wait condition; expected {EXPECTED_SHAPE}: {e}")
-    })
+    })?;
+    Ok((condition, timeout_ms))
 }
 
 #[tokio::main]
@@ -174,7 +194,8 @@ async fn main() -> Result<()> {
             condition_json,
             timeout_ms,
         } => {
-            let condition = parse_wait_condition(&condition_json)?;
+            let (condition, json_timeout_ms) = parse_wait_condition(&condition_json)?;
+            let timeout_ms = timeout_ms.or(json_timeout_ms).unwrap_or(5000);
             (
                 ClientMessage::WaitFor {
                     condition,
@@ -188,6 +209,11 @@ async fn main() -> Result<()> {
             cancel,
             paths,
         } => {
+            if !cancel && paths.is_empty() {
+                anyhow::bail!(
+                    "portal-respond needs at least one path to accept the request, or --cancel to dismiss it"
+                );
+            }
             let result = if cancel {
                 PortalReply::Cancel
             } else {
@@ -214,7 +240,16 @@ async fn main() -> Result<()> {
     if let (Some(path), Some(bytes)) = (out_file, img_bytes) {
         std::fs::write(&path, &bytes)?;
     }
-    println!("{}", serde_json::to_string_pretty(&resp)?);
+    let rendered = serde_json::to_string_pretty(&resp)?;
+    match &resp {
+        // Server-side errors go to stderr with a non-zero exit so scripts and
+        // `set -e` can detect them; successful answers stay on stdout.
+        ServerResponse::Error { .. } => {
+            eprintln!("{rendered}");
+            std::process::exit(1);
+        }
+        _ => println!("{rendered}"),
+    }
     Ok(())
 }
 
@@ -227,7 +262,7 @@ mod tests {
     fn wait_condition_accepts_flat_shape() {
         assert_eq!(
             parse_wait_condition(r#"{"condition":"portal_request"}"#).unwrap(),
-            WaitCondition::PortalRequest
+            (WaitCondition::PortalRequest, None)
         );
     }
 
@@ -235,7 +270,29 @@ mod tests {
     fn wait_condition_accepts_nested_shape() {
         assert_eq!(
             parse_wait_condition(r#"{"condition":{"condition":"portal_request"}}"#).unwrap(),
-            WaitCondition::PortalRequest
+            (WaitCondition::PortalRequest, None)
+        );
+    }
+
+    #[test]
+    fn wait_condition_accepts_timeout_ms_sibling_in_both_shapes() {
+        let settled = WaitCondition::Settled {
+            window_id: "w1".to_string(),
+            quiet_ms: None,
+        };
+        assert_eq!(
+            parse_wait_condition(
+                r#"{"condition":"settled","window_id":"w1","timeout_ms":3000}"#
+            )
+            .unwrap(),
+            (settled.clone(), Some(3000))
+        );
+        assert_eq!(
+            parse_wait_condition(
+                r#"{"condition":{"condition":"settled","window_id":"w1"},"timeout_ms":3000}"#
+            )
+            .unwrap(),
+            (settled, Some(3000))
         );
     }
 
@@ -245,8 +302,12 @@ mod tests {
         assert!(parse_wait_condition(r#"{"condition":"unknown_variant"}"#).is_err());
         assert!(parse_wait_condition(r#"{"condition":"settled"}"#).is_err());
         assert!(
+            parse_wait_condition(r#"{"condition":"portal_request","timeout_ms":"soon"}"#)
+                .is_err()
+        );
+        assert!(
             parse_wait_condition(
-                r#"{"condition":{"condition":"portal_request"},"timeout_ms":5000}"#
+                r#"{"condition":{"condition":"portal_request"},"timeout_ms":5000,"extra":1}"#
             )
             .is_err()
         );

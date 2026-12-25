@@ -125,12 +125,13 @@ Answers come when the application has reacted, so a `wait_ms` is rarely needed. 
 { "condition": { "condition": "human_takeover_completed", "session_id": "tk-..." }, "timeout_ms": 300000 }
 ```
 
-The CLI accepts either the flat condition object or the MCP nested envelope:
+The JSON block above is the `desktop_wait` tool argument shape (`condition` + `timeout_ms` parameters). The CLI accepts either the flat condition object or the MCP nested envelope, with the timeout as a flag or a `timeout_ms` sibling:
 ```text
-wayagent ctl wait '{"condition":"portal_request"}'
-wayagent ctl wait '{"condition":{"condition":"portal_request"}}'
+wayagent ctl wait '{"condition":"portal_request"}' --timeout-ms 5000
+wayagent ctl wait '{"condition":{"condition":"settled","window_id":"w1"},"timeout_ms":3000}'
+wayagent ctl wait '{"condition":"settled","window_id":"w1","timeout_ms":3000}'
 ```
-`desktop_wait` uses the nested envelope as its `condition` argument.
+`desktop_wait` uses the nested envelope as its `condition` argument. An explicit `--timeout-ms` flag wins over a JSON `timeout_ms`; with neither, the default is 5000 ms.
 
 > **Good to know**: `desktop_wait(portal_request)` immediately returns any already-pending portal request even if the app triggered the file dialog *before* you called `desktop_wait`. You will not miss a portal request due to turn latency.
 
@@ -154,6 +155,7 @@ wayagent ctl wait '{"condition":{"condition":"portal_request"}}'
 
 ### Web browsers
 - To open an address, send one batch: `press_key ctrl+l`, `type_text` with the URL, `press_key Return`. If the answer still shows the old page, `desktop_wait` for `tree_changed`.
+- Chromium inline-autocomplete trap: when the typed URL prefix-matches history, chromium appends a *selected* suggestion and `Return` accepts it — you land on the suggestion, not the typed URL, and the omnibox `value` reads as the suggestion (so post-act state can look like the typed text never landed). Press `Delete` after typing, before `Return`, to drop the suggested suffix — or navigate to a URL you have not visited before.
 - `[long page: only what is on screen is listed ...]` means there is more: `scroll` by `dy: 600` over the page; the answer lists what came into view.
 - Date fields: click the month and type the digits (`12252026`), or pick the day if a calendar opens.
 - Drag-and-drop works with one `drag_ref`.
@@ -182,6 +184,7 @@ Some icon views list no files. Switch to the list view (`press_key ctrl+2` in Th
 ### `ERR_PRIVACY_CURTAIN` / `ERR_HUMAN_CONTROL_ACTIVE`
 - **What happened**: A human takeover session is active on that surface. The agent cannot read pixels, read AT-SPI2 trees, read clipboard, or inject input until the human releases control.
 - **What to do**: Wait on `desktop_wait({ condition: { condition: "human_takeover_completed", session_id } })`. Once released, you receive the new `state_rev` and fresh post-login tree.
+- An *untargeted* `desktop_state` during a takeover still lists the curtained window, marked `privacy_locked: true` with a blank title and no tree. Do not read that as "all windows closed", and do not act on it: targeted reads, acts and snapshots on it fail with `ERR_PRIVACY_CURTAIN` / `ERR_HUMAN_CONTROL_ACTIVE`.
 
 ---
 
