@@ -24,5 +24,5 @@ The first tagged release. `wayagent` is a headless Wayland desktop for AI agents
 
 ### Known limits
 
-- The published benchmark figures describe commit `20993ac`, not this release, and contain a small timing error. See [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
+- The published benchmark figures describe commit `7c2f0f3`, not this release, and contain a small timing error. See [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
 - X11 applications are not supported. `--enable-xwayland` is accepted but does nothing yet.

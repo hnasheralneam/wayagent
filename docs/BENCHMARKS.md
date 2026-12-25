@@ -58,7 +58,7 @@ With enough time the model completes nearly all of them on either desktop. `waya
 
 - One model ran on both desktops, and most tasks are small GTK apps written for this benchmark. The comparison does not show that `wayagent` is better by the same margin with other models or apps.
 - Prompts differ per desktop because each explains its own tools.
-- The results describe commit `20993ac` with the regular desktop's adapter from `dbed544`. Two later fixes are not included: clicks that missed when an earlier action of the same batch had moved the page, and lost letters in WebKitGTK pages.
+- The results describe commit `7c2f0f3` with the regular desktop's adapter from `ab2e3bb`. Two later fixes are not included: clicks that missed when an earlier action of the same batch had moved the page, and lost letters in WebKitGTK pages.
 - The time a model needed to write a tool call was counted twice, as tokens and as desktop time. This added about 0.3 to 0.7 s per run for `qwen4-35b-a3b`, and 15 to 30 s for models on slow endpoints. It is fixed in the benchmark runner; new figures will follow.
 - Earlier campaigns, including the figures published here before, are withdrawn. The regular desktop's click tool hung for ten seconds and did nothing when the pointer was already on the target, which made that desktop look worse than it is. They also used real-time limits and older builds.
 
