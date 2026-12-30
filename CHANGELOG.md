@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Starting `wayagentd` no longer kills the sessions of other running daemons. It happened while the private D-Bus of such a session was starting a service.
+
 ## 0.1.0 (2026-12-25)
 
 The first tagged release. `wayagent` is a headless Wayland desktop for AI agents: a compositor (`wayagentd`), an MCP server with seven tools (`wayagent-mcp`, stdio and Streamable HTTP) and a command line client (`wayagent ctl`).

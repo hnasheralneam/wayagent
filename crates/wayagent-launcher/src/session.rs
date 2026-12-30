@@ -688,6 +688,8 @@ pub struct SweepReport {
 /// Safety rules:
 /// - Only processes that carry [`SESSION_MARKER`] in their environment are
 ///   considered, so other programs' private buses are never touched.
+/// - Only the leader of a process group counts as a bus: `dbus-daemon` forks for
+///   every service it activates, and that fork has the same argv and environment.
 /// - A private bus is orphaned only when its parent is known not to be a
 ///   wayagent process. PID 1 gets no special treatment: in a container
 ///   `wayagentd` itself is PID 1.
@@ -775,7 +777,9 @@ pub fn sweep_orphaned_sessions() -> SweepReport {
 
     // Pass 1: orphaned private buses (parent dead or not a wayagent process).
     for p in &procs {
-        if !is_wayagent_bus(&p.argv) || !has_session_marker(p.pid) {
+        // While it starts a service, the bus runs a fork of itself with the same command
+        // line. The parent of that is the bus, which says nothing about the session.
+        if p.pid != p.pgrp || !is_wayagent_bus(&p.argv) || !has_session_marker(p.pid) {
             continue;
         }
         let parent = std::fs::read(format!("/proc/{}/cmdline", p.ppid));
@@ -911,6 +915,50 @@ mod tests {
         assert!(is_generated_runtime_dir("wayagent-0123456789abcdef"));
         assert!(!is_generated_runtime_dir("wayagent-rt"));
         assert!(!is_generated_runtime_dir("wayagent-my-project-notes"));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn sweep_spares_a_live_bus_that_is_starting_a_service() {
+        let dir = PathBuf::from(format!("/tmp/wayagent-sweep-test-{}", std::process::id()));
+        let services = dir.join("dbus-1/services");
+        fs::create_dir_all(&services).unwrap();
+        fs::write(
+            services.join("org.wayagent.Slow.service"),
+            "[D-BUS Service]\nName=org.wayagent.Slow\nExec=/bin/sleep 30\n",
+        )
+        .unwrap();
+        // XDG_RUNTIME_DIR/dbus-1/services is searched for services.
+        let (mut bus, address) = spawn_private_dbus(&dir).unwrap();
+        let mut request = Command::new("dbus-send")
+            .arg(format!("--bus={address}"))
+            .args(["--print-reply", "--dest=org.freedesktop.DBus", "/org/freedesktop/DBus"])
+            .args(["org.freedesktop.DBus.StartServiceByName", "string:org.wayagent.Slow", "uint32:0"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        // The fork: a second process with the command line of the bus in its group.
+        let forked = || {
+            fs::read_dir("/proc").unwrap().flatten().any(|entry| {
+                let read = |file| fs::read_to_string(entry.path().join(file)).unwrap_or_default();
+                let stat = read("stat");
+                let parent = stat.rsplit_once(')').and_then(|(_, rest)| rest.split_whitespace().nth(1));
+                parent == Some(&bus.id().to_string()) && read("cmdline").contains("--print-address=1")
+            })
+        };
+        let started = (0..100).any(|_| {
+            std::thread::sleep(Duration::from_millis(20));
+            forked()
+        });
+        sweep_orphaned_sessions();
+        let alive = matches!(bus.try_wait(), Ok(None));
+        terminate_process_group(&mut bus);
+        let _ = request.kill();
+        let _ = request.wait();
+        let _ = fs::remove_dir_all(&dir);
+        assert!(started, "the bus did not fork for the service");
+        assert!(alive, "the sweep killed the bus of a live session");
     }
 
     #[cfg(target_os = "linux")]
