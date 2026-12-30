@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Starting `wayagentd` no longer kills the sessions of other running daemons. It happened while the private D-Bus of such a session was starting a service.
+- Text of more than 40 characters is pasted into web pages. Typed quickly, single characters could get lost in pages built with React.
 
 ## 0.1.0 (2026-12-25)
 

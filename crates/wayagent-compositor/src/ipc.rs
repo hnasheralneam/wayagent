@@ -1228,6 +1228,10 @@ const CLICK_TO_KEY_DELAY: Duration = Duration::from_millis(500);
 /// Longer text is pasted, as are line breaks and characters that are not on the keyboard.
 const MAX_KEYED_TEXT: usize = 256;
 
+/// The same inside web pages. React drops a key after 50 updates in a row (error 185), and
+/// keys that come in quickly are such a row if the page updates something with the text.
+const MAX_KEYED_WEB_TEXT: usize = 40;
+
 /// Browsers pass the text on to another process before it appears.
 const PASTE_INSERT_DELAY: Duration = Duration::from_millis(200);
 
@@ -1377,7 +1381,7 @@ impl Batch<'_> {
                     if !replace && crate::input::types_via_clipboard(&text) && self.on_sheet().await? {
                         self.type_into_cells(&text, submit).await?;
                     } else {
-                        self.type_into_focus(text, replace, submit).await?;
+                        self.type_into_focus(text, replace, submit, None).await?;
                     }
                     self.text_entered = true;
                 }
@@ -1513,7 +1517,7 @@ impl Batch<'_> {
         // Set as contents, line breaks would stay inside the one paragraph.
         if text.contains('\n') && a11y.write_at_paragraph(self.window_id, ref_id, replace).await {
             self.keys_from = Some(tokio::time::Instant::now() + CLICK_TO_KEY_DELAY);
-            return self.type_into_focus(text, false, submit).await;
+            return self.type_into_focus(text, false, submit, Some(ref_id)).await;
         }
         let typed = a11y
             .type_text_ref(self.window_id, ref_id, &text, replace)
@@ -1550,7 +1554,7 @@ impl Batch<'_> {
             self.pending
                 .push((press("End", vec![wayagent_proto::Modifier::Ctrl]), false));
         }
-        self.type_into_focus(text.clone(), replace, false).await?;
+        self.type_into_focus(text.clone(), replace, false, Some(ref_id)).await?;
         if !crate::input::can_type_by_key(&text) || text.len() > MAX_KEYED_TEXT {
             if let Some(rest) = a11y.missing_after_paste(self.window_id, ref_id, &text).await {
                 self.type_by_key(&rest).await?;
@@ -1586,7 +1590,7 @@ impl Batch<'_> {
                         self.pending.push((press(key, vec![]), false));
                     }
                 }
-                self.type_into_focus(cell.to_string(), false, false).await?;
+                self.type_into_focus(cell.to_string(), false, false, None).await?;
                 self.executed = executed;
             }
             match part.chars().last() {
@@ -1607,11 +1611,13 @@ impl Batch<'_> {
     /// Type through the compositor, with key presses where possible: they arrive in order
     /// and work in terminals and web pages. Other text is pasted, which the application
     /// completes asynchronously, so wait for it: later input would otherwise overtake it.
+    /// `field` is the ref that is typed into; without it, the focused element counts.
     async fn type_into_focus(
         &mut self,
         text: String,
         replace: bool,
         submit: bool,
+        field: Option<&str>,
     ) -> Result<(), WireError> {
         self.let_shortcut_land().await?;
         self.let_click_land().await?;
@@ -1622,19 +1628,21 @@ impl Batch<'_> {
             submit: false,
         };
         let by_key = text.len() <= MAX_KEYED_TEXT && crate::input::can_type_by_key(&text);
-        // While LibreOffice loads its dictionaries, keys can overtake each other. A paste
-        // arrives in one piece.
-        let prose = by_key && text.chars().count() > crate::input::MAX_KEYED_CHARS && {
+        // Some targets lose keys that come in quickly. A paste arrives in one piece.
+        let mut paste = !by_key;
+        let length = text.chars().count();
+        if by_key && length > crate::input::MAX_KEYED_CHARS {
             self.flush().await?;
-            match &self.ctx.a11y {
-                Some(a11y) => a11y.writes_prose(self.window_id).await,
-                None => false,
+            if let Some(a11y) = &self.ctx.a11y {
+                // While LibreOffice loads its dictionaries, keys can overtake each other.
+                paste = a11y.writes_prose(self.window_id).await
+                    || (length > MAX_KEYED_WEB_TEXT && a11y.types_into_page(self.window_id, field).await);
             }
-        };
-        if prose {
-            debug!("pasting into a document paragraph");
         }
-        if by_key && !prose {
+        if by_key && paste {
+            debug!("pasting text that could be typed");
+        }
+        if !paste {
             if replace {
                 self.pending.push((typing(String::new(), true), false));
             }

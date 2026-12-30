@@ -77,7 +77,7 @@ Opens files and folders, edits cells. `x` and `y` instead of `ref_id` for canvas
 ```
 - **Always set `"replace": true`** when replacing pre-filled input text. With `"replace": false`, text is appended to the existing value. Without `replace`, text is appended too, except in a one-line field with `"submit": true`: there it overwrites, as in an address bar or a name box.
 - Without `ref_id`, tabs press Tab and line breaks Return: `"15\t27\n8\t9\n"` fills two spreadsheet rows, starting at the selected cell.
-- Without `ref_id`, text goes to whatever has the focus, as key presses. Multi-line, non-ASCII or very long text (over 256 characters) is pasted instead. `ERR_TIMEOUT` means nothing accepted the paste: focus a text field first.
+- Without `ref_id`, text goes to whatever has the focus, as key presses. Multi-line, non-ASCII or very long text (over 256 characters, or over 40 in a web page) is pasted instead. `ERR_TIMEOUT` means nothing accepted the paste: focus a text field first.
 
 ### Click Coordinates (Canvas / Fallback)
 ```json

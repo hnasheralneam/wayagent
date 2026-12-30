@@ -364,6 +364,12 @@ def grid():
     return "cell", "1:12"
 
 
+def updates():
+    text = "Please add a column with realistic numbers, update the totals, and raise the price of every book. " * 2
+    fill("Comment", text.strip(), submit=True)
+    return "comment", text.strip()
+
+
 def covered():
     do('button "Hidden deep')
     return "deep", "ok"
@@ -374,7 +380,7 @@ SCENARIOS = {
     for f in (
         form, closed_option, notes, combo, modal, dialogs, below, big, frame, shadow, divs, hover,
         date, upload, late, keys, link, tab, drag, login, otp, banner, menu, batch, context, slider,
-        endless, chat, grid, covered,
+        endless, chat, grid, updates, covered,
     )
 }
 PAGES = {"closed_option": "form", "link": "form", "tab": "form"}
@@ -409,7 +415,7 @@ def main():
             pause(1.8)
             received.clear()
             want = SCENARIOS[name]()
-            for _ in range(20):
+            for _ in range(50):
                 if want in received:
                     break
                 pause(0.1)

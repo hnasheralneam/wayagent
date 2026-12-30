@@ -1413,6 +1413,30 @@ impl A11yBridge {
         focused.buffer_unordered(16).any(|focused| async move { focused == Some(true) }).await
     }
 
+    /// Whether key presses go to an element of a web page: `ref_id` if given, else the
+    /// focused text field. Not in WebKitGTK, which handles pasted text worse than keys.
+    pub async fn types_into_page(&self, window_id: &str, ref_id: Option<&str>) -> bool {
+        let table = self.ref_table.read().await;
+        let nodes = table.iter().filter(|((window, id), node)| {
+            window == window_id && ref_id.map_or(node.is_text, |ref_id| id == ref_id)
+        });
+        let nodes: Vec<ResolvedRef> = nodes.map(|(_, node)| node.clone()).take(MAX_CHILDREN).collect();
+        drop(table);
+        let targets = futures_util::stream::iter(nodes).map(|node| async move {
+            if self.is_pid_locked(node.pid).await || self.is_embedded(&node.bus_name).await {
+                return None;
+            }
+            let id = (node.bus_name, node.object_path);
+            let element = proxy!(self, AccessibleProxy, &id)?;
+            if ref_id.is_none() && !element.get_state().await.ok()?.contains(State::Focused) {
+                return None;
+            }
+            // Browsers name the HTML tag of what belongs to a page, unlike their own fields.
+            Some(element.get_attributes().await.ok()?.contains_key("tag"))
+        });
+        targets.buffer_unordered(16).any(|in_page| async move { in_page == Some(true) }).await
+    }
+
     /// Where an element is now, without scrolling to it.
     pub async fn position(&self, window_id: &str, ref_id: &str) -> Option<Rect> {
         let key = (window_id.to_string(), ref_id.to_string());
