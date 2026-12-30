@@ -2323,7 +2323,7 @@ dependencies = [
 
 [[package]]
 name = "wayagent-a11y"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "atspi",
@@ -2337,7 +2337,7 @@ dependencies = [
 
 [[package]]
 name = "wayagent-compositor"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "base64",
@@ -2369,7 +2369,7 @@ dependencies = [
 
 [[package]]
 name = "wayagent-launcher"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "clap",
@@ -2383,7 +2383,7 @@ dependencies = [
 
 [[package]]
 name = "wayagent-mcp"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -2406,7 +2406,7 @@ dependencies = [
 
 [[package]]
 name = "wayagent-portal"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "tokio",
@@ -2420,7 +2420,7 @@ dependencies = [
 
 [[package]]
 name = "wayagent-proto"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "base64",
  "libc",
@@ -2432,7 +2432,7 @@ dependencies = [
 
 [[package]]
 name = "wayagent-takeover"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -2451,7 +2451,7 @@ dependencies = [
 
 [[package]]
 name = "wayagent-vision"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "image",
