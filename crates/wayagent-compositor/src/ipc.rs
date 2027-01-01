@@ -829,6 +829,7 @@ async fn dispatch_message(
             let sid_bg = session_id.clone();
             let wid_bg = window_id.clone();
             let reason_bg = reason.clone();
+            let mut win_events = ctx_bg.event_tx.subscribe();
             tokio::spawn(async move {
                 let deadline = tokio::time::sleep(Duration::from_secs(timeout_s.max(1)));
                 tokio::pin!(deadline);
@@ -839,6 +840,23 @@ async fn dispatch_message(
                             info!(session_id = %sid_bg, "takeover timed out; releasing control");
                             finish_takeover(&ctx_bg, &sid_bg, &reason_bg).await;
                             break;
+                        }
+                        ev = win_events.recv() => {
+                            match ev {
+                                Ok(ServerEvent::WindowClosed { ref window_id, .. })
+                                | Ok(ServerEvent::PopupClosed { ref window_id, .. })
+                                    if window_id == &wid_bg =>
+                                {
+                                    info!(session_id = %sid_bg, window_id = %wid_bg, "takeover window closed; releasing control");
+                                    finish_takeover(&ctx_bg, &sid_bg, "window_closed").await;
+                                    break;
+                                }
+                                Err(tokio::sync::broadcast::error::RecvError::Closed) => {
+                                    finish_takeover(&ctx_bg, &sid_bg, "compositor_closed").await;
+                                    break;
+                                }
+                                _ => {}
+                            }
                         }
                         ev = tk_rx.recv() => {
                             let Some(ev) = ev else {

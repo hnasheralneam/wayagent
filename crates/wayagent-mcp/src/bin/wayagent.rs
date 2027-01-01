@@ -248,7 +248,15 @@ async fn main() -> Result<()> {
             eprintln!("{rendered}");
             std::process::exit(1);
         }
-        _ => println!("{rendered}"),
+        _ => {
+            use std::io::Write;
+            let mut stdout = std::io::stdout().lock();
+            if let Err(err) = writeln!(stdout, "{rendered}").and_then(|()| stdout.flush()) {
+                if err.kind() != std::io::ErrorKind::BrokenPipe {
+                    return Err(err.into());
+                }
+            }
+        }
     }
     Ok(())
 }
